@@ -3,43 +3,100 @@
 #include <ESP32Servo.h>
 #include <WiFi.h>
 #include <HTTPClient.h>
+#include <WiFiClientSecure.h>
 
 // ======================================================
-// CONFIGURACION DE RED WIFI Y SERVIDOR WEB
+// CONFIGURACION DE RED WIFI Y SERVIDOR WEB (RENDER)
 // ======================================================
 
-const char* WIFI_SSID     = "MALDONADO - GoNet";         // Nombre de tu red WiFi (2.4 GHz)
-const char* WIFI_PASSWORD = "CJPM@2026";       // Clave de tu red WiFi
+const char* WIFI_SSID     = "PB";                   // Nombre de tu red WiFi (2.4 GHz)
+const char* WIFI_PASSWORD = ".C@rgran#0702651027";  // Clave de tu red WiFi
 
-// IP del computador donde corre el servidor Node.js (averiguar con ipconfig)
-const char* SERVER_IP   = "192.168.3.7";
-const int   SERVER_PORT = 3000;
+// URL completa del servidor alojado en Render (sin barra al final)
+const char* SERVER_URL = "https://parksense-32.onrender.com";
 
-// Cada cuanto se envian y consultan los datos con la web (800 ms para respuesta agil)
-const unsigned long INTERVALO_ENVIO_MS = 800;
+// Cada cuanto se envian y consultan los datos con la web
+const unsigned long INTERVALO_ENVIO_MS = 500;
 
-// Si el envio falla (sin WiFi o servidor apagado), espera esto antes de reintentar.
-// Asi las barreras no se quedan trabadas esperando a la red.
-const unsigned long ESPERA_TRAS_FALLO_MS = 8000;
+// Si el envio falla (sin WiFi o servidor durmiendo), espera esto antes de reintentar
+const unsigned long ESPERA_TRAS_FALLO_MS = 3000;
 
 // Cada cuanto intenta reconectar el WiFi si se pierde
 const unsigned long REINTENTO_WIFI_MS = 10000;
 
-unsigned long ultimoEnvio = 0;
-unsigned long esperaEnvioMs = INTERVALO_ENVIO_MS;
 unsigned long ultimoIntentoWiFi = 0;
 
 // ======================================================
 // CONFIGURACION DE LA PANTALLA LCD
 // ======================================================
 
-// Direccion I2C habitual: 0x27
-// Si la pantalla no funciona, prueba cambiando 0x27 por 0x3F
 LiquidCrystal_I2C lcd(0x27, 16, 2);
 
-// Pines I2C predeterminados del ESP32
 const int PIN_SDA = 21;
 const int PIN_SCL = 22;
+
+// Mensajes en pantalla cuando alguien se registra
+// 0 = ninguno, 1 = registro entrada, 2 = salida validada, 3 = auto ya entro
+// (la tarea web solo avisa; el LCD se dibuja desde el loop)
+volatile int eventoLcd = 0;
+
+const unsigned long DURACION_MENSAJE_LCD_MS = 4000;
+unsigned long mensajeLcdHasta = 0;
+bool mostrandoMensaje = false;
+
+int libresPantalla = 4;
+int ocupadasPantalla = 0;
+
+// Escribe un texto en una fila y rellena con espacios hasta 16 caracteres
+void escribirLinea(int fila, const char* texto) {
+  lcd.setCursor(0, fila);
+  int n = 0;
+  while (texto[n] != '\0' && n < 16) {
+    lcd.print(texto[n]);
+    n++;
+  }
+  while (n < 16) {
+    lcd.print(' ');
+    n++;
+  }
+}
+
+// Muestra el mensaje de evento (si hay) o el conteo normal de plazas
+void refrescarPantalla() {
+  if (eventoLcd != 0) {
+    int evento = eventoLcd;
+    eventoLcd = 0;
+
+    if (evento == 1) {
+      escribirLinea(0, "Registro exitoso");
+      escribirLinea(1, "Pase, entrada");
+    } else if (evento == 2) {
+      escribirLinea(0, "Salida validada");
+      escribirLinea(1, "Pase, salida");
+    } else if (evento == 3) {
+      escribirLinea(0, "Bienvenido!");
+      escribirLinea(1, "Barrera cerrada");
+    }
+
+    mensajeLcdHasta = millis() + DURACION_MENSAJE_LCD_MS;
+    mostrandoMensaje = true;
+    return;
+  }
+
+  if (mostrandoMensaje) {
+    if (millis() < mensajeLcdHasta) {
+      return;
+    }
+    mostrandoMensaje = false;
+  }
+
+  char linea0[17];
+  char linea1[17];
+  snprintf(linea0, sizeof(linea0), "Libres: %d de 4", libresPantalla);
+  snprintf(linea1, sizeof(linea1), "Ocupadas: %d", ocupadasPantalla);
+  escribirLinea(0, linea0);
+  escribirLinea(1, linea1);
+}
 
 // ======================================================
 // CONFIGURACION DEL PARQUEADERO
@@ -47,15 +104,13 @@ const int PIN_SCL = 22;
 
 const int CANTIDAD_PLAZAS = 4;
 
-// Pines TRIG de los cuatro sensores HC-SR04
 const int pinesTrig[CANTIDAD_PLAZAS] = {
   13,  // Plaza 1
-  13,  // Plaza 2 (CAMBIO: comparte el TRIG de la plaza 1 y libera D14)
-  13,  // Plaza 3 (CAMBIO: comparte el TRIG de la plaza 1 y libera D27)
-  13   // Plaza 4 (CAMBIO: comparte el TRIG de la plaza 1 y libera D26)
+  13,  // Plaza 2
+  13,  // Plaza 3
+  13   // Plaza 4
 };
 
-// Pines ECHO de los cuatro sensores HC-SR04
 const int pinesEcho[CANTIDAD_PLAZAS] = {
   34,  // Plaza 1
   35,  // Plaza 2
@@ -63,7 +118,6 @@ const int pinesEcho[CANTIDAD_PLAZAS] = {
   33   // Plaza 4
 };
 
-// Pines de los cuatro LED verdes
 const int pinesLedVerde[CANTIDAD_PLAZAS] = {
   4,   // Plaza 1
   16,  // Plaza 2
@@ -71,7 +125,6 @@ const int pinesLedVerde[CANTIDAD_PLAZAS] = {
   18   // Plaza 4
 };
 
-// Pines de los cuatro LED rojos
 const int pinesLedRojo[CANTIDAD_PLAZAS] = {
   19,  // Plaza 1
   23,  // Plaza 2
@@ -79,56 +132,36 @@ const int pinesLedRojo[CANTIDAD_PLAZAS] = {
   5    // Plaza 4
 };
 
-// Guarda las distancias medidas
 float distancias[CANTIDAD_PLAZAS];
-
-// Guarda el estado de cada plaza
-// true = ocupada
-// false = libre
 bool plazasOcupadas[CANTIDAD_PLAZAS];
 
-// Distancia utilizada para detectar un vehiculo.
-// Debes ajustar este valor despues de probar la maqueta.
 const float DISTANCIA_OCUPADA_CM = 12.0;
-
-// Distancia minima aceptada
 const float DISTANCIA_MINIMA_CM = 2.0;
-
-// Tiempo maximo de espera del eco
 const unsigned long TIEMPO_MAXIMO_ECO = 30000;
 
 // ======================================================
 // CONFIGURACION DE LAS BARRERAS (ENTRADA Y SALIDA)
 // ======================================================
 
-// Ponlo en false mientras los sensores de entrada y salida
-// no esten conectados (sin conectar, pueden dar lecturas falsas)
 const bool BARRERAS_ACTIVAS = true;
 
-// Los dos sensores de las barreras comparten el mismo pin TRIG
 const int PIN_TRIG_BARRERAS = 2;
-const int PIN_ECHO_ENTRADA = 36;   // VP (solo entrada)
-const int PIN_ECHO_SALIDA = 39;    // VN (solo entrada)
+const int PIN_ECHO_ENTRADA = 36;
+const int PIN_ECHO_SALIDA = 39;
 
-// Pines de senal de los servos
 const int PIN_SERVO_ENTRADA = 15;
-const int PIN_SERVO_SALIDA = 12;   // Pin delicado al arrancar: si no sube
-                                   // el codigo, desconecta este cable un momento
+const int PIN_SERVO_SALIDA = 12;
 
-// Angulos del servo
-const int ANGULO_CERRADA = 0;
-const int ANGULO_ABIERTA = 90;
+// Angulos de los servos
+const int ANGULO_CERRADA = 90;           // barrera cerrada (baja), entrada y salida
+const int ANGULO_ENTRADA_ABIERTA = 180;  // entrada abierta: 90 -> 180
+const int ANGULO_SALIDA_ABIERTA = 0;     // salida abierta: 90 -> 0
 
-// Distancia para detectar un vehiculo frente a la barrera
 const float DISTANCIA_BARRERA_CM = 10.0;
-
-// Detecciones seguidas necesarias para abrir (evita falsas lecturas)
 const int DETECCIONES_PARA_ABRIR = 2;
-
-// La barrera se cierra cuando el sensor lleva este tiempo sin detectar
-// ningun vehiculo. NO depende de que el carro se estacione.
-// Si cierra demasiado rapido, sube este valor. Si tarda, bajalo.
-const unsigned long TIEMPO_CIERRE_MS = 1500;
+const int DETECCIONES_PARA_CONFIRMAR = 2;  // lecturas seguidas para confirmar que hay un auto en la entrada
+const unsigned long TIEMPO_CIERRE_MS = 1500;       // espera despues de que el auto ya paso
+const unsigned long TIEMPO_MAX_ABIERTA_MS = 30000; // limite si el auto se queda parado frente al sensor
 
 Servo servoEntrada;
 Servo servoSalida;
@@ -145,7 +178,6 @@ bool vehiculoVistoSalida = false;
 unsigned long tiempoAperturaEntrada = 0;
 unsigned long tiempoAperturaSalida = 0;
 
-// Si se abre desde el Kiosco pero nunca pasa un carro, se cierra tras este tiempo
 const unsigned long TIEMPO_MAX_ESPERA_MS = 10000;
 
 int deteccionesEntrada = 0;
@@ -154,70 +186,70 @@ int deteccionesSalida = 0;
 unsigned long ultimoVehiculoEntrada = 0;
 unsigned long ultimoVehiculoSalida = 0;
 
-// Para avisar una sola vez cuando se rechaza un ingreso
 bool rechazoMostrado = false;
 
 float distanciaEntrada = -1;
 float distanciaSalida = -1;
 
 // ------------------------------------------------------
-// SENSOR INFRARROJO Y BUZZER (ALERTA DE CONTRAMANO)
+// SENSOR INFRARROJO Y BUZZER (suena solo si el IR detecta)
 // ------------------------------------------------------
-// El infrarrojo va en el lado de afuera de la barrera de salida.
-// Si detecta algo mientras la salida NO esta en uso, alguien intenta
-// entrar por la salida y suena el buzzer.
 
-const int PIN_IR_SALIDA = 14;   // OUT del modulo infrarrojo
-const int PIN_BUZZER = 27;      // Senal del buzzer
+const int PIN_IR_SALIDA = 14;
+const int PIN_BUZZER = 27;
 
-// El modulo FC-51 da LOW cuando detecta un objeto.
-// Si el tuyo da HIGH al detectar, cambia esta linea a HIGH.
 const int NIVEL_IR_DETECTA = LOW;
+const int NIVEL_BUZZER_ON = LOW;
+const int NIVEL_BUZZER_OFF = HIGH;
 
-// Si tu buzzer suena con HIGH, deja estas dos como estan.
-// Si suena todo el tiempo sin alerta (modulo de nivel bajo), intercambialas.
-const int NIVEL_BUZZER_ON = HIGH;
-const int NIVEL_BUZZER_OFF = LOW;
-
-// Despues de que sale un vehiculo, se ignora el infrarrojo este tiempo
-// para que el carro que sale no active la alarma
-const unsigned long GRACIA_SALIDA_MS = 3000;
-
-// Lecturas seguidas del infrarrojo para activar la alarma (evita falsas alarmas)
-const int DETECCIONES_IR_PARA_ALARMA = 3;
-
-// La alarma suena como minimo este tiempo y mientras el infrarrojo lo siga viendo
-const unsigned long ALARMA_MIN_MS = 3000;
-
-// Velocidad de los pitidos (encendido y apagado)
 const unsigned long PERIODO_PITIDO_MS = 250;
-
-volatile bool alarmaActiva = false;
-int deteccionesIR = 0;
-unsigned long inicioAlarma = 0;
 
 // ------------------------------------------------------
 // MOVIMIENTO SUAVE DE LOS SERVOS
 // ------------------------------------------------------
-// Cada servo gira 1 grado cada PAUSA_PASO_MS milisegundos.
-// Mas pausa = mas lento y menos pico de corriente.
-// 20 ms = unos 2 segundos para recorrer 90 grados.
-// Si todavia se reinicia, prueba con 30 o 40.
+
 const int PAUSA_PASO_MS = 20;
 
-// Angulo al que debe llegar cada servo (lo cambian las barreras)
 volatile int objetivoEntrada = ANGULO_CERRADA;
 volatile int objetivoSalida = ANGULO_CERRADA;
 
-// Angulo en el que esta cada servo en este momento
 int actualEntrada = ANGULO_CERRADA;
 int actualSalida = ANGULO_CERRADA;
 
-// Tarea que mueve los servos poco a poco, sin detener el programa principal
+// ------------------------------------------------------
+// FUNCIONES DE ANGULO: aqui se aplican los angulos
+// ------------------------------------------------------
+
+// Entrada: 90 -> 180 (abrir) / 180 -> 90 (cerrar)
+void abrirBarreraEntrada() {
+  objetivoEntrada = ANGULO_ENTRADA_ABIERTA;
+  entradaAbierta = true;
+}
+
+void cerrarBarreraEntrada() {
+  objetivoEntrada = ANGULO_CERRADA;
+  entradaAbierta = false;
+  modoManualEntrada = false;
+  vehiculoVistoEntrada = false;
+  deteccionesEntrada = 0;
+}
+
+// Salida: 90 -> 0 (abrir) / 0 -> 90 (cerrar)
+void abrirBarreraSalida() {
+  objetivoSalida = ANGULO_SALIDA_ABIERTA;
+  salidaAbierta = true;
+}
+
+void cerrarBarreraSalida() {
+  objetivoSalida = ANGULO_CERRADA;
+  salidaAbierta = false;
+  modoManualSalida = false;
+  vehiculoVistoSalida = false;
+  deteccionesSalida = 0;
+}
+
 void tareaServos(void* parametro) {
-
   for (;;) {
-
     if (actualEntrada < objetivoEntrada) {
       actualEntrada++;
       servoEntrada.write(actualEntrada);
@@ -234,8 +266,19 @@ void tareaServos(void* parametro) {
       servoSalida.write(actualSalida);
     }
 
-    // Pitidos del buzzer mientras la alarma este activa
-    if (alarmaActiva) {
+    // El buzzer suena SOLO mientras el infrarrojo detecta un obstaculo
+    bool irDetecta = (digitalRead(PIN_IR_SALIDA) == NIVEL_IR_DETECTA);
+
+    // Diagnostico: avisa por Serial solo cuando cambia el estado del IR
+    static int irAnterior = -1;
+    if ((int)irDetecta != irAnterior) {
+      irAnterior = (int)irDetecta;
+      Serial.print("[IR] pin 14 = ");
+      Serial.print(digitalRead(PIN_IR_SALIDA) == HIGH ? "HIGH" : "LOW");
+      Serial.println(irDetecta ? " -> DETECTA (buzzer ON)" : " -> LIBRE (buzzer OFF)");
+    }
+
+    if (irDetecta) {
       bool encendido = ((millis() / PERIODO_PITIDO_MS) % 2) == 0;
       digitalWrite(PIN_BUZZER, encendido ? NIVEL_BUZZER_ON : NIVEL_BUZZER_OFF);
     } else {
@@ -250,9 +293,7 @@ void tareaServos(void* parametro) {
 // FUNCIONES DE WIFI
 // ======================================================
 
-// Se usa una sola vez al iniciar (espera hasta 10 segundos)
 void iniciarWiFi() {
-
   Serial.println();
   Serial.print("Conectando a la red WiFi: ");
   Serial.println(WIFI_SSID);
@@ -276,9 +317,7 @@ void iniciarWiFi() {
   }
 }
 
-// Reintenta conectar sin detener el programa
 void revisarWiFi() {
-
   if (WiFi.status() == WL_CONNECTED) {
     return;
   }
@@ -292,29 +331,35 @@ void revisarWiFi() {
 }
 
 // ======================================================
-// ENVIAR EL ESTADO A LA WEB (HTTP POST)
+// ENVIAR EL ESTADO A LA WEB EN RENDER (HTTPS POST)
 // ======================================================
 
 bool enviarEstadoWeb() {
-
   if (WiFi.status() != WL_CONNECTED) {
     return false;
   }
 
-  HTTPClient http;
-  String url = "http://" + String(SERVER_IP) + ":" + String(SERVER_PORT) + "/api/estado";
+  // static: la conexion segura se mantiene abierta entre envios (mucho mas rapido)
+  static WiFiClientSecure client;
+  static HTTPClient http;
+  static bool iniciado = false;
 
-  // Tiempos cortos para que un servidor apagado no trabe las barreras
-  http.setConnectTimeout(1000);
-  http.setTimeout(1000);
-  http.begin(url);
+  if (!iniciado) {
+    client.setInsecure(); // Permite HTTPS hacia Render sin certificado raiz
+    http.setReuse(true);  // keep-alive: no repite el handshake TLS en cada POST
+    iniciado = true;
+  }
+
+  String url = String(SERVER_URL) + "/api/estado";
+
+  http.setConnectTimeout(5000);
+  http.setTimeout(5000);
+  http.begin(client, url);
   http.addHeader("Content-Type", "application/json");
 
-  // JSON: {"plazas":[{"id":1,"distancia":142.3,"ocupada":false}, ...],"barreras":{"entrada":"cerrada","salida":"cerrada"}}
   String json = "{\"plazas\":[";
 
   for (int i = 0; i < CANTIDAD_PLAZAS; i++) {
-
     json += "{\"id\":" + String(i + 1) + ",";
 
     if (distancias[i] < 0) {
@@ -345,56 +390,68 @@ bool enviarEstadoWeb() {
   http.end();
 
   if (codigo == 200 || codigo == 201) {
-    // Procesar comandos recibidos desde el Kiosco o Panel Admin
-    // Formato esperado: ..."comandos":{"entrada":"abrir_auto","salida":"ninguno"}
+
+    // ---------------- ENTRADA ----------------
     if (respuesta.indexOf("\"entrada\":\"abrir_auto\"") >= 0) {
-      objetivoEntrada = ANGULO_ABIERTA;
-      entradaAbierta = true;
-      modoManualEntrada = false;
-      vehiculoVistoEntrada = false;
-      tiempoAperturaEntrada = millis();
-      ultimoVehiculoEntrada = millis();
-      Serial.println("[WEB] Kiosco ordeno ABRIR barrera de ENTRADA (cierra al pasar vehiculo)");
+      // Si ya esta abierta por el kiosco, se ignora la orden repetida
+      bool yaAbiertaAuto = (entradaAbierta == true && modoManualEntrada == false);
+
+      if (!yaAbiertaAuto) {
+        // El usuario se registro en el kiosco: la barrera SUBE (90 -> 180)
+        abrirBarreraEntrada();
+        modoManualEntrada = false;
+        vehiculoVistoEntrada = false;
+        deteccionesEntrada = 0;
+        tiempoAperturaEntrada = millis();
+        ultimoVehiculoEntrada = millis();
+        eventoLcd = 1;  // mensaje en la pantalla
+        Serial.println("[WEB] Kiosco ordeno ABRIR barrera de ENTRADA (cierra cuando el auto pase)");
+      }
     } else if (respuesta.indexOf("\"entrada\":\"abrir\"") >= 0) {
-      objetivoEntrada = ANGULO_ABIERTA;
-      entradaAbierta = true;
+      abrirBarreraEntrada();
       modoManualEntrada = true;
       Serial.println("[WEB] Admin ordeno SUBIR barrera de ENTRADA");
     } else if (respuesta.indexOf("\"entrada\":\"cerrar\"") >= 0) {
-      objetivoEntrada = ANGULO_CERRADA;
-      entradaAbierta = false;
-      modoManualEntrada = false;
-      vehiculoVistoEntrada = false;
+      cerrarBarreraEntrada();
       Serial.println("[WEB] Admin ordeno BAJAR barrera de ENTRADA");
     }
 
+    // ---------------- SALIDA ----------------
     if (respuesta.indexOf("\"salida\":\"abrir_auto\"") >= 0) {
-      objetivoSalida = ANGULO_ABIERTA;
-      salidaAbierta = true;
-      modoManualSalida = false;
-      vehiculoVistoSalida = false;
-      tiempoAperturaSalida = millis();
-      ultimoVehiculoSalida = millis();
-      Serial.println("[WEB] Kiosco ordeno ABRIR barrera de SALIDA (cierra al pasar vehiculo)");
+      bool yaAbiertaAuto = (salidaAbierta == true && modoManualSalida == false);
+
+      if (!yaAbiertaAuto) {
+        abrirBarreraSalida();
+        modoManualSalida = false;
+        vehiculoVistoSalida = false;
+        tiempoAperturaSalida = millis();
+        ultimoVehiculoSalida = millis();
+        eventoLcd = 2;  // mensaje en la pantalla
+        Serial.println("[WEB] Kiosco ordeno ABRIR barrera de SALIDA (cierra al pasar vehiculo)");
+      }
     } else if (respuesta.indexOf("\"salida\":\"abrir\"") >= 0) {
-      objetivoSalida = ANGULO_ABIERTA;
-      salidaAbierta = true;
+      abrirBarreraSalida();
       modoManualSalida = true;
       Serial.println("[WEB] Admin ordeno SUBIR barrera de SALIDA");
     } else if (respuesta.indexOf("\"salida\":\"cerrar\"") >= 0) {
-      objetivoSalida = ANGULO_CERRADA;
-      salidaAbierta = false;
-      modoManualSalida = false;
-      vehiculoVistoSalida = false;
+      cerrarBarreraSalida();
       Serial.println("[WEB] Admin ordeno BAJAR barrera de SALIDA");
     }
 
     return true;
   }
 
-  Serial.print("[HTTP] No se pudo enviar. Codigo: ");
+  Serial.print("[HTTPS] No se pudo enviar a Render. Codigo: ");
   Serial.println(codigo);
   return false;
+}
+
+// Tarea que envia a la web sin frenar la lectura de sensores
+void tareaWeb(void* parametro) {
+  for (;;) {
+    bool ok = enviarEstadoWeb();
+    vTaskDelay((ok ? INTERVALO_ENVIO_MS : ESPERA_TRAS_FALLO_MS) / portTICK_PERIOD_MS);
+  }
 }
 
 // ======================================================
@@ -402,56 +459,36 @@ bool enviarEstadoWeb() {
 // ======================================================
 
 float medirDistancia(int pinTrig, int pinEcho) {
-
-  // Asegura que TRIG comience apagado
   digitalWrite(pinTrig, LOW);
   delayMicroseconds(2);
 
-  // Envia un pulso de 10 microsegundos
   digitalWrite(pinTrig, HIGH);
   delayMicroseconds(10);
   digitalWrite(pinTrig, LOW);
 
-  // Mide cuanto tiempo permanece activa la señal ECHO
-  unsigned long duracion = pulseIn(
-    pinEcho,
-    HIGH,
-    TIEMPO_MAXIMO_ECO
-  );
+  unsigned long duracion = pulseIn(pinEcho, HIGH, TIEMPO_MAXIMO_ECO);
 
-  // Si no se recibe eco, devuelve -1
   if (duracion == 0) {
     return -1;
   }
 
-  // Conversion del tiempo a distancia en centimetros
   float distancia = duracion * 0.0343 / 2.0;
-
   return distancia;
 }
 
-// ======================================================
-// FUNCION PARA OBTENER UNA MEDICION MAS ESTABLE
-// ======================================================
-
 float obtenerDistanciaPromedio(int pinTrig, int pinEcho) {
-
   const int CANTIDAD_LECTURAS = 3;
-
   float suma = 0;
   int lecturasValidas = 0;
 
   for (int lectura = 0; lectura < CANTIDAD_LECTURAS; lectura++) {
-
     float distancia = medirDistancia(pinTrig, pinEcho);
 
     if (distancia >= DISTANCIA_MINIMA_CM) {
       suma = suma + distancia;
       lecturasValidas++;
     }
-
-    // Pequeña pausa para evitar interferencias
-    delay(60);
+    delay(30);
   }
 
   if (lecturasValidas == 0) {
@@ -461,135 +498,107 @@ float obtenerDistanciaPromedio(int pinTrig, int pinEcho) {
   return suma / lecturasValidas;
 }
 
-// ======================================================
-// FUNCION PARA DETERMINAR SI UNA PLAZA ESTA OCUPADA
-// ======================================================
-
 bool detectarVehiculo(float distancia) {
-
-  // Si no hubo una medicion valida,
-  // se considera que la plaza esta libre
   if (distancia < 0) {
     return false;
   }
 
-  if (
-    distancia >= DISTANCIA_MINIMA_CM &&
-    distancia <= DISTANCIA_OCUPADA_CM
-  ) {
+  if (distancia >= DISTANCIA_MINIMA_CM && distancia <= DISTANCIA_OCUPADA_CM) {
     return true;
   }
 
   return false;
 }
 
-// ======================================================
-// CONTAR PLAZAS LIBRES
-// ======================================================
-
 int contarLibres() {
-
   int libres = 0;
-
   for (int plaza = 0; plaza < CANTIDAD_PLAZAS; plaza++) {
     if (plazasOcupadas[plaza] == false) {
       libres++;
     }
   }
-
   return libres;
 }
 
-// ======================================================
-// CONTROL DE LED DE UNA PLAZA
-// ======================================================
-
 void actualizarLeds(int numeroPlaza, bool ocupada) {
-
   if (ocupada == true) {
-
-    // Ocupada: rojo encendido y verde apagado
     digitalWrite(pinesLedVerde[numeroPlaza], LOW);
     digitalWrite(pinesLedRojo[numeroPlaza], HIGH);
-
   } else {
-
-    // Libre: verde encendido y rojo apagado
     digitalWrite(pinesLedVerde[numeroPlaza], HIGH);
     digitalWrite(pinesLedRojo[numeroPlaza], LOW);
   }
 }
 
 // ======================================================
-// BARRERA DE ENTRADA
+// BARRERA DE ENTRADA Y SALIDA
 // ======================================================
 
 bool detectarVehiculoBarrera(float distancia) {
-
-  if (
-    distancia >= DISTANCIA_MINIMA_CM &&
-    distancia <= DISTANCIA_BARRERA_CM
-  ) {
+  if (distancia >= DISTANCIA_MINIMA_CM && distancia <= DISTANCIA_BARRERA_CM) {
     return true;
   }
-
   return false;
 }
 
+// ENTRADA:
+// 1) El kiosco abre la barrera (90 -> 180) cuando el usuario se registra.
+// 2) El sensor de entrada confirma al auto (2 lecturas seguidas).
+// 3) Cuando el auto ya paso (el sensor deja de verlo TIEMPO_CIERRE_MS),
+//    la barrera se cierra (180 -> 90).
+// 4) Si nadie pasa en TIEMPO_MAX_ESPERA_MS, se cierra igual.
 void gestionarEntrada() {
-
-  distanciaEntrada = medirDistancia(
-    PIN_TRIG_BARRERAS,
-    PIN_ECHO_ENTRADA
-  );
-
+  distanciaEntrada = medirDistancia(PIN_TRIG_BARRERAS, PIN_ECHO_ENTRADA);
   bool hayVehiculo = detectarVehiculoBarrera(distanciaEntrada);
 
-  // Si fue abierta manualmente desde el panel Admin, no se cierra sola por sensor
+  // Si el admin la subio manualmente, no se cierra sola
   if (entradaAbierta == true && modoManualEntrada == true) {
     return;
   }
 
   if (entradaAbierta == true) {
-    // Abierta tras registro en Kiosco: el sensor vigila el paso del vehiculo para cerrarla
     if (hayVehiculo == true) {
-      vehiculoVistoEntrada = true;
+      deteccionesEntrada++;
+
+      if (deteccionesEntrada >= DETECCIONES_PARA_CONFIRMAR) {
+        vehiculoVistoEntrada = true;
+      }
       ultimoVehiculoEntrada = millis();
+
+      // Seguridad: el auto se quedo parado demasiado tiempo frente al sensor
+      if (vehiculoVistoEntrada && millis() - tiempoAperturaEntrada >= TIEMPO_MAX_ABIERTA_MS) {
+        cerrarBarreraEntrada();
+        Serial.println("ENTRADA: tiempo maximo - barrera CERRADA");
+      }
     } else {
+      if (vehiculoVistoEntrada == false) {
+        deteccionesEntrada = 0;
+      }
+
       bool pasoCompleto = vehiculoVistoEntrada && (millis() - ultimoVehiculoEntrada >= TIEMPO_CIERRE_MS);
       bool tiempoAgotadoSinVehiculo = !vehiculoVistoEntrada && (millis() - tiempoAperturaEntrada >= TIEMPO_MAX_ESPERA_MS);
 
-      if (pasoCompleto || tiempoAgotadoSinVehiculo) {
-        objetivoEntrada = ANGULO_CERRADA;
-        entradaAbierta = false;
-        vehiculoVistoEntrada = false;
-        deteccionesEntrada = 0;
-        Serial.println("ENTRADA: vehiculo paso / sin vehiculo - barrera CERRADA");
+      if (pasoCompleto) {
+        cerrarBarreraEntrada();
+        eventoLcd = 3;  // "Bienvenido!"
+        Serial.println("ENTRADA: el vehiculo ya entro - barrera CERRADA");
+      } else if (tiempoAgotadoSinVehiculo) {
+        cerrarBarreraEntrada();
+        Serial.println("ENTRADA: sin vehiculo - barrera CERRADA");
       }
     }
   }
 }
 
-// ======================================================
-// BARRERA DE SALIDA
-// ======================================================
-
 void gestionarSalida() {
-
-  distanciaSalida = medirDistancia(
-    PIN_TRIG_BARRERAS,
-    PIN_ECHO_SALIDA
-  );
-
+  distanciaSalida = medirDistancia(PIN_TRIG_BARRERAS, PIN_ECHO_SALIDA);
   bool hayVehiculo = detectarVehiculoBarrera(distanciaSalida);
 
-  // Si fue abierta manualmente desde el panel Admin, no se cierra sola por sensor
   if (salidaAbierta == true && modoManualSalida == true) {
     return;
   }
 
   if (salidaAbierta == true) {
-    // Abierta tras registro de salida en Kiosco: el sensor vigila el paso para cerrarla
     if (hayVehiculo == true) {
       vehiculoVistoSalida = true;
       ultimoVehiculoSalida = millis();
@@ -598,110 +607,38 @@ void gestionarSalida() {
       bool tiempoAgotadoSinVehiculo = !vehiculoVistoSalida && (millis() - tiempoAperturaSalida >= TIEMPO_MAX_ESPERA_MS);
 
       if (pasoCompleto || tiempoAgotadoSinVehiculo) {
-        objetivoSalida = ANGULO_CERRADA;
-        salidaAbierta = false;
-        vehiculoVistoSalida = false;
-        deteccionesSalida = 0;
+        cerrarBarreraSalida();
         Serial.println("SALIDA: vehiculo paso / sin vehiculo - barrera CERRADA");
       }
     }
   }
 }
 
-// ======================================================
-// ALERTA DE CONTRAMANO (INFRARROJO + BUZZER)
-// ======================================================
-
-void gestionarContramano() {
-
-  bool irDetecta = (digitalRead(PIN_IR_SALIDA) == NIVEL_IR_DETECTA);
-
-  // La salida esta en uso si la barrera esta abierta o se uso hace poco:
-  // en ese caso es un vehiculo que sale, no una alerta
-  bool salidaEnUso = salidaAbierta ||
-                     (millis() - ultimoVehiculoSalida < GRACIA_SALIDA_MS);
-
-  if (alarmaActiva == false) {
-
-    if (irDetecta == true && salidaEnUso == false) {
-      deteccionesIR++;
-    } else {
-      deteccionesIR = 0;
-    }
-
-    if (deteccionesIR >= DETECCIONES_IR_PARA_ALARMA) {
-      alarmaActiva = true;
-      inicioAlarma = millis();
-      Serial.println("ALERTA: vehiculo entrando por la SALIDA - buzzer ACTIVADO");
-    }
-
-  } else {
-
-    // Mientras el infrarrojo siga viendo el vehiculo, la alarma continua
-    if (irDetecta == true) {
-      inicioAlarma = millis();
-    }
-
-    if (millis() - inicioAlarma >= ALARMA_MIN_MS) {
-      alarmaActiva = false;
-      deteccionesIR = 0;
-      Serial.println("ALERTA terminada - buzzer apagado");
-    }
-  }
-}
-
 void gestionarBarreras() {
+  // La pantalla se refresca aqui tambien, para que el mensaje
+  // de registro aparezca enseguida sin esperar al final del loop
+  refrescarPantalla();
 
   if (BARRERAS_ACTIVAS == false) {
     return;
   }
 
   gestionarEntrada();
-
-  // Pausa para que el eco de un sensor no afecte al otro
   delay(30);
-
   gestionarSalida();
-
-  gestionarContramano();
 }
 
 // ======================================================
-// MOSTRAR RESULTADOS EN LA PANTALLA LCD
+// MONITOR SERIAL
 // ======================================================
 
-void actualizarPantalla(
-  int plazasLibres,
-  int plazasOcupadasCantidad
-) {
-
-  lcd.setCursor(0, 0);
-  lcd.print("Libres: ");
-  lcd.print(plazasLibres);
-  lcd.print(" de 4  ");
-
-  lcd.setCursor(0, 1);
-  lcd.print("Ocupadas: ");
-  lcd.print(plazasOcupadasCantidad);
-  lcd.print("   ");
-}
-
-// ======================================================
-// MOSTRAR INFORMACION EN EL MONITOR SERIAL
-// ======================================================
-
-void mostrarMonitorSerial(
-  int plazasLibres,
-  int plazasOcupadasCantidad
-) {
-
+void mostrarMonitorSerial(int plazasLibres, int plazasOcupadasCantidad) {
   Serial.println();
   Serial.println("================================");
   Serial.println(" ESTADO ACTUAL DEL PARQUEADERO");
   Serial.println("================================");
 
   for (int plaza = 0; plaza < CANTIDAD_PLAZAS; plaza++) {
-
     Serial.print("Plaza ");
     Serial.print(plaza + 1);
     Serial.print(": ");
@@ -714,74 +651,48 @@ void mostrarMonitorSerial(
     }
 
     Serial.print(" - ");
-
-    if (plazasOcupadas[plaza] == true) {
-      Serial.println("OCUPADA");
-    } else {
-      Serial.println("LIBRE");
-    }
+    Serial.println(plazasOcupadas[plaza] ? "OCUPADA" : "LIBRE");
   }
 
   Serial.println("--------------------------------");
   Serial.print("Plazas libres: ");
   Serial.println(plazasLibres);
-
   Serial.print("Plazas ocupadas: ");
   Serial.println(plazasOcupadasCantidad);
 
   if (BARRERAS_ACTIVAS == true) {
-
     Serial.println("--------------------------------");
-
     Serial.print("Entrada: ");
-    if (distanciaEntrada < 0) {
-      Serial.print("sin lectura");
-    } else {
-      Serial.print(distanciaEntrada, 1);
-      Serial.print(" cm");
-    }
+    Serial.print(distanciaEntrada < 0 ? "sin lectura" : String(distanciaEntrada, 1) + " cm");
     Serial.print(" - barrera ");
-    Serial.println(entradaAbierta ? "ABIERTA" : "CERRADA");
+    Serial.println(entradaAbierta ? "ABIERTA (180 grados)" : "CERRADA (90 grados)");
 
     Serial.print("Salida: ");
-    if (distanciaSalida < 0) {
-      Serial.print("sin lectura");
-    } else {
-      Serial.print(distanciaSalida, 1);
-      Serial.print(" cm");
-    }
+    Serial.print(distanciaSalida < 0 ? "sin lectura" : String(distanciaSalida, 1) + " cm");
     Serial.print(" - barrera ");
-    Serial.println(salidaAbierta ? "ABIERTA" : "CERRADA");
+    Serial.println(salidaAbierta ? "ABIERTA (0 grados)" : "CERRADA (90 grados)");
   }
 }
 
 // ======================================================
-// CONFIGURACION INICIAL
+// CONFIGURACION INICIAL Y LOOP
 // ======================================================
 
 void setup() {
-
   Serial.begin(115200);
-
-  // Configurar I2C
   Wire.begin(PIN_SDA, PIN_SCL);
 
-  // Iniciar pantalla LCD
   lcd.init();
   lcd.backlight();
   lcd.clear();
-
   lcd.setCursor(0, 0);
   lcd.print("PARQUEADERO");
   lcd.setCursor(0, 1);
   lcd.print("INTELIGENTE");
 
-  // Configurar sensores y LED
   for (int plaza = 0; plaza < CANTIDAD_PLAZAS; plaza++) {
-
     pinMode(pinesTrig[plaza], OUTPUT);
     pinMode(pinesEcho[plaza], INPUT);
-
     pinMode(pinesLedVerde[plaza], OUTPUT);
     pinMode(pinesLedRojo[plaza], OUTPUT);
 
@@ -793,18 +704,15 @@ void setup() {
     distancias[plaza] = -1;
   }
 
-  // Configurar sensores de las barreras
   pinMode(PIN_TRIG_BARRERAS, OUTPUT);
   pinMode(PIN_ECHO_ENTRADA, INPUT);
   pinMode(PIN_ECHO_SALIDA, INPUT);
   digitalWrite(PIN_TRIG_BARRERAS, LOW);
 
-  // Sensor infrarrojo y buzzer (alerta de contramano)
-  pinMode(PIN_IR_SALIDA, INPUT);
+  pinMode(PIN_IR_SALIDA, INPUT_PULLUP);  // evita que el pin flote si el modulo no lo mantiene fijo
   pinMode(PIN_BUZZER, OUTPUT);
   digitalWrite(PIN_BUZZER, NIVEL_BUZZER_OFF);
 
-  // Configurar servos (barreras cerradas al iniciar)
   ESP32PWM::allocateTimer(0);
   ESP32PWM::allocateTimer(1);
 
@@ -814,48 +722,30 @@ void setup() {
   servoEntrada.attach(PIN_SERVO_ENTRADA, 500, 2400);
   servoSalida.attach(PIN_SERVO_SALIDA, 500, 2400);
 
+  // Las dos barreras arrancan cerradas (90 grados)
   servoEntrada.write(ANGULO_CERRADA);
   servoSalida.write(ANGULO_CERRADA);
 
-  // Inicia la tarea que mueve los servos poco a poco
   xTaskCreate(tareaServos, "servos", 3072, NULL, 1, NULL);
 
-  // Conectar a la red WiFi (se intenta unos segundos al iniciar)
   iniciarWiFi();
+
+  xTaskCreate(tareaWeb, "web", 10240, NULL, 1, NULL);
 
   delay(2000);
   lcd.clear();
-
   Serial.println("Sistema de parqueadero iniciado.");
 }
 
-// ======================================================
-// PROGRAMA PRINCIPAL
-// ======================================================
-
 void loop() {
-
   int cantidadOcupadas = 0;
 
-  // Leer las cuatro plazas
   for (int plaza = 0; plaza < CANTIDAD_PLAZAS; plaza++) {
-
-    // Revisa las barreras entre una plaza y otra para que respondan rapido
     gestionarBarreras();
 
-    distancias[plaza] = obtenerDistanciaPromedio(
-      pinesTrig[plaza],
-      pinesEcho[plaza]
-    );
-
-    plazasOcupadas[plaza] = detectarVehiculo(
-      distancias[plaza]
-    );
-
-    actualizarLeds(
-      plaza,
-      plazasOcupadas[plaza]
-    );
+    distancias[plaza] = obtenerDistanciaPromedio(pinesTrig[plaza], pinesEcho[plaza]);
+    plazasOcupadas[plaza] = detectarVehiculo(distancias[plaza]);
+    actualizarLeds(plaza, plazasOcupadas[plaza]);
 
     if (plazasOcupadas[plaza] == true) {
       cantidadOcupadas++;
@@ -864,32 +754,13 @@ void loop() {
 
   int cantidadLibres = CANTIDAD_PLAZAS - cantidadOcupadas;
 
-  actualizarPantalla(
-    cantidadLibres,
-    cantidadOcupadas
-  );
+  libresPantalla = cantidadLibres;
+  ocupadasPantalla = cantidadOcupadas;
+  refrescarPantalla();
 
-  mostrarMonitorSerial(
-    cantidadLibres,
-    cantidadOcupadas
-  );
-
+  mostrarMonitorSerial(cantidadLibres, cantidadOcupadas);
   gestionarBarreras();
-
-  // Reconecta el WiFi si se perdio (sin bloquear el programa)
   revisarWiFi();
 
-  // Envia el estado a la web cada 2 segundos
-  if (millis() - ultimoEnvio >= esperaEnvioMs) {
-
-    ultimoEnvio = millis();
-
-    if (enviarEstadoWeb() == true) {
-      esperaEnvioMs = INTERVALO_ENVIO_MS;
-    } else {
-      esperaEnvioMs = ESPERA_TRAS_FALLO_MS;
-    }
-  }
-
-  delay(300);
+  delay(50);
 }
