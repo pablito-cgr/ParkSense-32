@@ -812,7 +812,11 @@ async function confirmarSalida() {
 // ============================================================
 
 async function cargarDetalleEspacio(id) {
-  // Toggle active class on selector buttons
+  // Toggle active class on new selector buttons
+  document.querySelectorAll('.k4-slot-btn').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.espacioId === String(id));
+  });
+  // Legacy selector compat
   document.querySelectorAll('.btn-selector-espacio').forEach(btn => {
     btn.classList.toggle('active', btn.dataset.espacioId === String(id));
   });
@@ -821,37 +825,96 @@ async function cargarDetalleEspacio(id) {
     const res = await fetch('/api/kiosco/espacio/' + id);
     const data = await res.json();
 
+    // ── Código de la plaza ──
     setText('k4-card-codigo', data.codigo || '');
 
-    const pill = document.getElementById('k4-card-estado-pill');
-    if (pill) {
-      pill.classList.remove('badge-verde', 'badge-rojo', 'badge-amarillo');
-      if (data.estado === 'reservado' || data.estado === 'mantenimiento') {
-        pill.textContent = data.estado === 'reservado' ? 'Reservado' : 'Mantenimiento';
-        pill.classList.add('badge-amarillo');
-      } else if (data.ocupada) {
-        pill.textContent = 'Ocupado';
-        pill.classList.add('badge-rojo');
-      } else {
-        pill.textContent = 'Disponible';
-        pill.classList.add('badge-verde');
-      }
+    // ── Determinar estado visual ──
+    let colorKey = 'green';
+    let pillClass = 'k4-pill-green';
+    let pillLabel = 'DISPONIBLE';
+    let dotClass  = 'dot-green';
+    let bandClass = 'band-green';
+    let textClass = 'text-green';
+    let bayText   = 'Espacio libre';
+    let carClass  = 'car-disponible';
+
+    if (data.estado === 'mantenimiento') {
+      colorKey = 'yellow'; pillClass = 'k4-pill-yellow'; pillLabel = 'MANTENIMIENTO';
+      dotClass = 'dot-yellow'; bandClass = 'band-yellow'; textClass = 'text-yellow';
+      bayText  = 'En mantenimiento'; carClass = 'car-disponible';
+    } else if (data.estado === 'reservado') {
+      colorKey = 'yellow'; pillClass = 'k4-pill-yellow'; pillLabel = 'RESERVADO';
+      dotClass = 'dot-yellow'; bandClass = 'band-yellow'; textClass = 'text-yellow';
+      bayText  = 'Reservado'; carClass = 'car-disponible';
+    } else if (data.ocupada) {
+      colorKey = 'red'; pillClass = 'k4-pill-red'; pillLabel = 'OCUPADO';
+      dotClass = 'dot-red'; bandClass = 'band-red'; textClass = 'text-red';
+      bayText  = 'Vehículo presente'; carClass = 'car-ocupado';
     }
 
+    // ── Badge de estado ──
+    const pill = document.getElementById('k4-card-estado-pill');
+    if (pill) {
+      pill.className = 'k4-status-pill ' + pillClass;
+      pill.innerHTML = '<span class="k4-pill-dot" aria-hidden="true"></span>' + pillLabel;
+    }
+
+    // ── Banda de color superior ──
+    const band = document.getElementById('k4-status-band');
+    if (band) band.className = 'k4-status-band ' + bandClass;
+
+    // ── Dot en el botón selector ──
+    document.querySelectorAll('.k4-slot-dot').forEach(dot => {
+      dot.className = 'k4-slot-dot';
+    });
+    const activeDot = document.querySelector(`.k4-slot-dot[data-slot-id="${id}"]`);
+    if (activeDot) activeDot.classList.add(dotClass);
+
+    // ── Cajón visual ──
+    const car = document.getElementById('k4-bay-car');
+    if (car) car.className = 'k4-bay-car ' + carClass;
+    const bayStatusText = document.getElementById('k4-bay-status-text');
+    if (bayStatusText) {
+      bayStatusText.className = 'k4-bay-status-text ' + textClass;
+      bayStatusText.textContent = bayText;
+    }
+
+    // ── Cuerpo: filas de datos ──
     const body = document.getElementById('k4-card-body');
     if (body) {
       if (data.ocupada && data.vehiculo) {
         body.innerHTML =
-          '<div style="padding:1rem;">' +
-          '<p><strong>🚗 Placa:</strong> ' + escapeHtml(data.vehiculo.placa || '') + '</p>' +
-          '<p><strong>🕐 Hora ingreso:</strong> ' + escapeHtml(data.vehiculo.horaIngreso || '') + '</p>' +
-          '<p><strong>📋 Movimiento:</strong> ' + escapeHtml(data.vehiculo.movimientoId || '') + '</p>' +
+          '<div class="k4-data-row">' +
+            '<span class="k4-data-icon">🚗</span>' +
+            '<div class="k4-data-content">' +
+              '<span class="k4-data-label">Placa</span>' +
+              '<span class="k4-data-value">' + escapeHtml(data.vehiculo.placa || '') + '</span>' +
+            '</div>' +
+          '</div>' +
+          '<div class="k4-data-row">' +
+            '<span class="k4-data-icon">🕐</span>' +
+            '<div class="k4-data-content">' +
+              '<span class="k4-data-label">Hora de ingreso</span>' +
+              '<span class="k4-data-value">' + escapeHtml(data.vehiculo.horaIngreso || '') + '</span>' +
+            '</div>' +
+          '</div>' +
+          '<div class="k4-data-row">' +
+            '<span class="k4-data-icon">📋</span>' +
+            '<div class="k4-data-content">' +
+              '<span class="k4-data-label">ID Movimiento</span>' +
+              '<span class="k4-data-value">' + escapeHtml(data.vehiculo.movimientoId || '') + '</span>' +
+            '</div>' +
           '</div>';
       } else {
-        body.innerHTML = '<div style="padding:1rem;text-align:center;color:#22c55e;"><p style="font-size:1.2rem;">✅ Este espacio está libre</p></div>';
+        body.innerHTML =
+          '<div class="k4-empty-state">' +
+            '<span class="k4-empty-icon">✅</span>' +
+            '<span class="k4-empty-text">Este espacio está libre y disponible</span>' +
+          '</div>';
       }
     }
 
+    // ── Footer ──
     const footer = document.getElementById('k4-card-footer');
     if (footer) {
       if (!data.ocupada && data.estado !== 'reservado' && data.estado !== 'mantenimiento') {
@@ -1612,7 +1675,7 @@ document.addEventListener('DOMContentLoaded', () => {
   });
 
   // ---- Option 4 — Space detail ----
-  document.querySelectorAll('.btn-selector-espacio[data-espacio-id]').forEach(btn => {
+  document.querySelectorAll('.btn-selector-espacio[data-espacio-id], .k4-slot-btn[data-espacio-id]').forEach(btn => {
     btn.addEventListener('click', () => {
       const id = parseInt(btn.dataset.espacioId, 10);
       cargarDetalleEspacio(id);
