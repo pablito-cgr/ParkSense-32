@@ -220,10 +220,25 @@ function cargarDatos() {
 let db = cargarDatos();
 
 // Cola de comandos pendientes hacia el ESP32 (se entregan en el siguiente POST /api/estado)
+// Cada orden se repite VENTANA_ORDEN_POSTS veces (≈ 1.5 s a 500 ms/POST) para sobrevivir
+// el despertar de Render; la ESP32 usa flanco y actúa solo en la primera detección.
+const VENTANA_ORDEN_POSTS = 4; // 4 × 500 ms = ~2 s de ventana
 let comandosPendientes = {
   entrada: null, // 'abrir_auto' | 'abrir' | 'cerrar' | null
-  salida: null   // 'abrir_auto' | 'abrir' | 'cerrar' | null
+  salida:  null  // 'abrir_auto' | 'abrir' | 'cerrar' | null
 };
+// Contadores de repeticiones restantes
+let repeticionesPendientes = {
+  entrada: 0,
+  salida:  0
+};
+
+function ponerComando(barrera, orden) {
+  comandosPendientes[barrera] = orden;
+  // Todos los comandos usan la ventana de repetición para garantizar entrega al ESP32.
+  repeticionesPendientes[barrera] = VENTANA_ORDEN_POSTS;
+  console.log(`[Comando] ${barrera} -> ${orden} (${repeticionesPendientes[barrera]} envíos restantes)`);
+}
 
 function guardarDatos() {
   try {
@@ -545,7 +560,7 @@ function iniciarServidor() {
 
       // Ordenar al ESP32 abrir la barrera de entrada hasta que pase el vehículo
       db.barreras.entrada = 'abierta';
-      comandosPendientes.entrada = 'abrir_auto';
+      ponerComando('entrada', 'abrir_auto');
 
       guardarDatos();
 
@@ -655,7 +670,7 @@ function iniciarServidor() {
 
       // Ordenar al ESP32 abrir la barrera de salida hasta que pase el vehículo
       db.barreras.salida = 'abierta';
-      comandosPendientes.salida = 'abrir_auto';
+      ponerComando('salida', 'abrir_auto');
 
       guardarDatos();
 
@@ -914,7 +929,7 @@ function iniciarServidor() {
       }
 
       db.barreras[barrera] = accion === 'abrir' ? 'abierta' : 'cerrada';
-      comandosPendientes[barrera] = accion;
+      ponerComando(barrera, accion);
       guardarDatos();
       console.log(`[Admin] Comando de barrera enviado al ESP32: ${barrera} -> ${accion}`);
       res.json({ success: true, mensaje: `Barrera de ${barrera} ${db.barreras[barrera]}`, barreras: db.barreras });
@@ -1026,24 +1041,35 @@ function iniciarServidor() {
           }
         }
 
-        // Entregar comandos pendientes al ESP32 y limpiar la cola
-        const comandosAEnviar = {
-          entrada: comandosPendientes.entrada || 'ninguno',
-          salida: comandosPendientes.salida || 'ninguno'
-        };
-        comandosPendientes.entrada = null;
-        comandosPendientes.salida = null;
+        // Entregar comandos pendientes al ESP32 con ventana de repetición.
+        // La respuesta tiene las órdenes en la raíz del JSON para que el
+        // indexOf de la ESP32 las encuentre sin ambigüedad:
+        //   {"entrada":"abrir_auto","salida":"ninguno"}
+        const cmdEntrada = comandosPendientes.entrada || 'ninguno';
+        const cmdSalida  = comandosPendientes.salida  || 'ninguno';
+
+        // Descontar repetición y limpiar cuando se agoten
+        ['entrada', 'salida'].forEach(b => {
+          if (comandosPendientes[b]) {
+            repeticionesPendientes[b]--;
+            if (repeticionesPendientes[b] <= 0) {
+              console.log(`[Comando] ${b} -> ${comandosPendientes[b]} consumido (ventana agotada)`);
+              comandosPendientes[b] = null;
+              repeticionesPendientes[b] = 0;
+            } else {
+              console.log(`[Comando] ${b} -> ${comandosPendientes[b]} (${repeticionesPendientes[b]} envíos restantes)`);
+            }
+          }
+        });
 
         guardarDatos();
 
         const estadoDespues = formatearEstadoPlazasLog();
         console.log('[POST /api/estado] ANTES:', JSON.stringify(estadoAntes), '| DESPUÉS:', JSON.stringify(estadoDespues));
 
-        res.json({
-          success: true,
-          mensaje: 'Telemetría de hardware registrada correctamente.',
-          comandos: comandosAEnviar
-        });
+        // Respuesta en el formato exacto que lee la ESP32 con indexOf:
+        // {"entrada":"<orden>","salida":"<orden>"}
+        res.json({ entrada: cmdEntrada, salida: cmdSalida });
       } catch (err) {
         res.status(500).json({ error: err.message });
       }

@@ -6,19 +6,24 @@
       "ocupada": true,
       "estado": "ocupado",
       "vehiculo": {
-        "placa": "ABC-1234",
-        "horaIngreso": "28/11/2026, 13:32:04",
-        "timestamp": 1795890724520,
-        "movimientoId": "MOV-0131"
+        "placa": "ABC-1334",
+        "horaIngreso": "28/11/2026, 18:12:16",
+        "timestamp": 1795907536833,
+        "movimientoId": "MOV-0133"
       },
       "distanciaHardware": 68.4
     },
     {
       "id": 2,
       "codigo": "A2",
-      "ocupada": false,
-      "estado": "disponible",
-      "vehiculo": null,
+      "ocupada": true,
+      "estado": "ocupado",
+      "vehiculo": {
+        "placa": "AFC-1234",
+        "horaIngreso": "28/11/2026, 18:13:46",
+        "timestamp": 1795907626140,
+        "movimientoId": "MOV-0134"
+      },
       "distanciaHardware": 71
     },
     {
@@ -39,6 +44,39 @@
     }
   ],
   "movimientos": [
+    {
+      "id": "MOV-0134",
+      "tipo": "ENTRADA",
+      "placa": "AFC-1234",
+      "espacio": "A2",
+      "espacioId": 2,
+      "fechaHora": "28/11/2026, 18:13:46",
+      "timestamp": 1795907626140,
+      "estado": "ACTIVO",
+      "notas": "Entrada registrada mediante autoservicio de estacionamiento"
+    },
+    {
+      "id": "MOV-0133",
+      "tipo": "ENTRADA",
+      "placa": "ABC-1334",
+      "espacio": "A1",
+      "espacioId": 1,
+      "fechaHora": "28/11/2026, 18:12:16",
+      "timestamp": 1795907536833,
+      "estado": "ACTIVO",
+      "notas": "Entrada registrada mediante autoservicio de estacionamiento"
+    },
+    {
+      "id": "MOV-0132",
+      "tipo": "ADMIN_LIBERAR",
+      "placa": "ABC-1234",
+      "espacio": "A1",
+      "espacioId": 1,
+      "fechaHora": "28/11/2026, 18:08:02",
+      "timestamp": 1795907282738,
+      "estado": "CORREGIDO",
+      "notas": "Liberación administrativa forzada: Liberado por administrador"
+    },
     {
       "id": "MOV-0131",
       "tipo": "ENTRADA",
@@ -746,13 +784,13 @@
       "estado": "HISTÓRICO"
     }
   ],
-  "contadorMovimientos": 131,
+  "contadorMovimientos": 134,
   "barreras": {
     "entrada": "abierta",
     "salida": "abierta"
   },
   "estadisticas": {
-    "totalIngresos": 44,
+    "totalIngresos": 46,
     "totalSalidas": 32,
     "picoOcupacion": 4
   },
@@ -790,5 +828,5 @@
       "estado": "PENDIENTE"
     }
   ],
-  "ultimaActualizacion": "2026-11-28T18:32:04.520Z"
+  "ultimaActualizacion": "2026-11-28T23:18:56.850Z"
 }

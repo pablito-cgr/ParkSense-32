@@ -9,11 +9,14 @@
 // CONFIGURACION DE RED WIFI Y SERVIDOR WEB (RENDER)
 // ======================================================
 
-const char* WIFI_SSID     = "PB";                   // Nombre de tu red WiFi (2.4 GHz)
-const char* WIFI_PASSWORD = ".C@rgran#0702651027";  // Clave de tu red WiFi
+const char* WIFI_SSID     = "TU_RED_WIFI";    // Nombre de tu red WiFi (2.4 GHz)
+const char* WIFI_PASSWORD = "TU_CLAVE_WIFI";  // Clave de tu red WiFi
 
 // URL completa del servidor alojado en Render (sin barra al final)
 const char* SERVER_URL = "https://parksense-32.onrender.com";
+
+// Poner en true para ver por Serial la respuesta cruda del servidor
+const bool DEPURAR_RESPUESTA = false;
 
 // Cada cuanto se envian y consultan los datos con la web
 const unsigned long INTERVALO_ENVIO_MS = 500;
@@ -159,9 +162,8 @@ const int ANGULO_SALIDA_ABIERTA = 0;     // salida abierta: 90 -> 0
 
 const float DISTANCIA_BARRERA_CM = 10.0;
 const int DETECCIONES_PARA_ABRIR = 2;
-const int DETECCIONES_PARA_CONFIRMAR = 2;  // lecturas seguidas para confirmar que hay un auto en la entrada
-const unsigned long TIEMPO_CIERRE_MS = 1500;       // espera despues de que el auto ya paso
-const unsigned long TIEMPO_MAX_ABIERTA_MS = 30000; // limite si el auto se queda parado frente al sensor
+const int DETECCIONES_PARA_CONFIRMAR = 2;     // lecturas seguidas para confirmar que hay un auto en la entrada
+const unsigned long TIEMPO_CIERRE_MS = 1500;  // espera despues de que el auto ya paso
 
 Servo servoEntrada;
 Servo servoSalida;
@@ -178,6 +180,7 @@ bool vehiculoVistoSalida = false;
 unsigned long tiempoAperturaEntrada = 0;
 unsigned long tiempoAperturaSalida = 0;
 
+// Solo se usa en la SALIDA (la entrada ya no se cierra por tiempo)
 const unsigned long TIEMPO_MAX_ESPERA_MS = 10000;
 
 int deteccionesEntrada = 0;
@@ -389,15 +392,23 @@ bool enviarEstadoWeb() {
   }
   http.end();
 
+  if (DEPURAR_RESPUESTA && codigo > 0) {
+    Serial.print("[HTTPS] Respuesta: ");
+    Serial.println(respuesta);
+  }
+
   if (codigo == 200 || codigo == 201) {
 
-    // ---------------- ENTRADA ----------------
-    if (respuesta.indexOf("\"entrada\":\"abrir_auto\"") >= 0) {
-      // Si ya esta abierta por el kiosco, se ignora la orden repetida
-      bool yaAbiertaAuto = (entradaAbierta == true && modoManualEntrada == false);
+    // Detecta cuando LLEGA una orden nueva del kiosco (no depende del estado de la barrera)
+    static bool ordenEntradaPrevia = false;
+    static bool ordenSalidaPrevia = false;
 
-      if (!yaAbiertaAuto) {
-        // El usuario se registro en el kiosco: la barrera SUBE (90 -> 180)
+    bool ordenEntrada = respuesta.indexOf("\"entrada\":\"abrir_auto\"") >= 0;
+    bool ordenSalida  = respuesta.indexOf("\"salida\":\"abrir_auto\"") >= 0;
+
+    // ---------------- ENTRADA ----------------
+    if (ordenEntrada) {
+      if (!ordenEntradaPrevia) {
         abrirBarreraEntrada();
         modoManualEntrada = false;
         vehiculoVistoEntrada = false;
@@ -415,12 +426,11 @@ bool enviarEstadoWeb() {
       cerrarBarreraEntrada();
       Serial.println("[WEB] Admin ordeno BAJAR barrera de ENTRADA");
     }
+    ordenEntradaPrevia = ordenEntrada;
 
     // ---------------- SALIDA ----------------
-    if (respuesta.indexOf("\"salida\":\"abrir_auto\"") >= 0) {
-      bool yaAbiertaAuto = (salidaAbierta == true && modoManualSalida == false);
-
-      if (!yaAbiertaAuto) {
+    if (ordenSalida) {
+      if (!ordenSalidaPrevia) {
         abrirBarreraSalida();
         modoManualSalida = false;
         vehiculoVistoSalida = false;
@@ -437,6 +447,7 @@ bool enviarEstadoWeb() {
       cerrarBarreraSalida();
       Serial.println("[WEB] Admin ordeno BAJAR barrera de SALIDA");
     }
+    ordenSalidaPrevia = ordenSalida;
 
     return true;
   }
@@ -543,10 +554,10 @@ bool detectarVehiculoBarrera(float distancia) {
 
 // ENTRADA:
 // 1) El kiosco abre la barrera (90 -> 180) cuando el usuario se registra.
-// 2) El sensor de entrada confirma al auto (2 lecturas seguidas).
+// 2) El sensor confirma al auto (2 lecturas seguidas).
 // 3) Cuando el auto ya paso (el sensor deja de verlo TIEMPO_CIERRE_MS),
 //    la barrera se cierra (180 -> 90).
-// 4) Si nadie pasa en TIEMPO_MAX_ESPERA_MS, se cierra igual.
+// Si el sensor nunca detecta el auto, la barrera se queda abierta.
 void gestionarEntrada() {
   distanciaEntrada = medirDistancia(PIN_TRIG_BARRERAS, PIN_ECHO_ENTRADA);
   bool hayVehiculo = detectarVehiculoBarrera(distanciaEntrada);
@@ -564,27 +575,17 @@ void gestionarEntrada() {
         vehiculoVistoEntrada = true;
       }
       ultimoVehiculoEntrada = millis();
-
-      // Seguridad: el auto se quedo parado demasiado tiempo frente al sensor
-      if (vehiculoVistoEntrada && millis() - tiempoAperturaEntrada >= TIEMPO_MAX_ABIERTA_MS) {
-        cerrarBarreraEntrada();
-        Serial.println("ENTRADA: tiempo maximo - barrera CERRADA");
-      }
     } else {
       if (vehiculoVistoEntrada == false) {
         deteccionesEntrada = 0;
       }
 
       bool pasoCompleto = vehiculoVistoEntrada && (millis() - ultimoVehiculoEntrada >= TIEMPO_CIERRE_MS);
-      bool tiempoAgotadoSinVehiculo = !vehiculoVistoEntrada && (millis() - tiempoAperturaEntrada >= TIEMPO_MAX_ESPERA_MS);
 
       if (pasoCompleto) {
         cerrarBarreraEntrada();
         eventoLcd = 3;  // "Bienvenido!"
         Serial.println("ENTRADA: el vehiculo ya entro - barrera CERRADA");
-      } else if (tiempoAgotadoSinVehiculo) {
-        cerrarBarreraEntrada();
-        Serial.println("ENTRADA: sin vehiculo - barrera CERRADA");
       }
     }
   }
