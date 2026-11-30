@@ -219,6 +219,10 @@ function cargarDatos() {
 
 let db = cargarDatos();
 
+// Seguimiento de conexión activa del ESP32 (timeout de 6 segundos sin telemetría)
+const ESP32_TIMEOUT_MS = 6000;
+let ultimoContactoESP32 = 0;
+
 // Cola de comandos pendientes hacia el ESP32 (se entregan en el siguiente POST /api/estado)
 // Cada orden se repite VENTANA_ORDEN_POSTS veces (≈ 1.5 s a 500 ms/POST) para sobrevivir
 // el despertar de Render; la ESP32 usa flanco y actúa solo en la primera detección.
@@ -332,6 +336,8 @@ function obtenerResumenKiosco() {
     };
   }
 
+  const esp32Conectado = ultimoContactoESP32 > 0 && (Date.now() - ultimoContactoESP32 < ESP32_TIMEOUT_MS);
+
   return {
     espacios: listaEspacios,
     totales: {
@@ -344,6 +350,8 @@ function obtenerResumenKiosco() {
     alerta,
     barreras: db.barreras,
     estadisticas: db.estadisticas,
+    esp32Conectado,
+    ultimoContactoESP32: ultimoContactoESP32 || null,
     ultimaActualizacion: db.ultimaActualizacion
   };
 }
@@ -966,6 +974,7 @@ function iniciarServidor() {
         const { plazas, sensores, barreras } = req.body || {};
         const listaLecturas = plazas || sensores;
         const ahora = Date.now();
+        ultimoContactoESP32 = ahora;
         const estadoAntes = formatearEstadoPlazasLog();
 
         expirarReservasVencidas(ahora);

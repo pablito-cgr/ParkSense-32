@@ -892,16 +892,27 @@
         <div class="monitoreo-bottom-grid">
           <div class="monitoreo-panel-card">
             <h3>Lecturas de sensores y barreras</h3>
-            <div class="sensores-telemetria-mini">
-              <div class="sensor-tele-pill"><span>Sensor A1</span><strong id="tele-dist-e1">-- cm</strong></div>
-              <div class="sensor-tele-pill"><span>Sensor A2</span><strong id="tele-dist-e2">-- cm</strong></div>
-              <div class="sensor-tele-pill"><span>Sensor B1</span><strong id="tele-dist-e3">-- cm</strong></div>
-              <div class="sensor-tele-pill"><span>Sensor B2</span><strong id="tele-dist-e4">-- cm</strong></div>
-              <div class="sensor-tele-pill"><span>Barrera Entrada</span><strong
-                  id="tele-barrera-entrada">Cerrada</strong></div>
-              <div class="sensor-tele-pill"><span>Barrera Salida</span><strong id="tele-barrera-salida">Cerrada</strong>
+
+            <!-- Aviso: ESP32 desconectado (visible por defecto hasta confirmar conexión) -->
+            <div id="tele-esp32-offline" style="display:flex;align-items:center;gap:0.6rem;padding:0.65rem 0.9rem;border-radius:10px;background:rgba(239,68,68,0.1);border:1px solid rgba(239,68,68,0.3);color:#f87171;font-size:0.85rem;font-weight:600;margin-bottom:0.75rem;">
+              <span style="font-size:1.1rem;">📡</span>
+              <span>ESP32 sin conexión — No se reciben datos del hardware</span>
+            </div>
+
+            <!-- Telemetría real: solo visible cuando el ESP32 está conectado -->
+            <div id="tele-esp32-online" style="display:none;">
+              <div class="sensores-telemetria-mini">
+                <div class="sensor-tele-pill"><span>Sensor A1</span><strong id="tele-dist-e1">-- cm</strong></div>
+                <div class="sensor-tele-pill"><span>Sensor A2</span><strong id="tele-dist-e2">-- cm</strong></div>
+                <div class="sensor-tele-pill"><span>Sensor B1</span><strong id="tele-dist-e3">-- cm</strong></div>
+                <div class="sensor-tele-pill"><span>Sensor B2</span><strong id="tele-dist-e4">-- cm</strong></div>
+                <div class="sensor-tele-pill"><span>Barrera Entrada</span><strong
+                    id="tele-barrera-entrada">Cerrada</strong></div>
+                <div class="sensor-tele-pill"><span>Barrera Salida</span><strong id="tele-barrera-salida">Cerrada</strong>
+                </div>
               </div>
             </div>
+
             <div id="monitoreo-historial-mediciones"
               style="font-family:var(--font-mono);font-size:0.78rem;color:var(--muted);">
               Esperando registro de mediciones en tiempo real...

@@ -399,38 +399,53 @@ async function actualizarEstadoPublico() {
     }
 
     // Actualizar indicadores en vivo de la sección #monitoreo
+    const esp32Conectado = Boolean(data.esp32Conectado);
     const connBadge = document.getElementById('monitoreo-conn-badge');
     const connText = document.getElementById('monitoreo-conn-text');
     if (connBadge && connText) {
-      connBadge.classList.remove('offline');
-      connBadge.classList.add('online');
-      connText.textContent = 'Conectado · Telemetría en vivo';
+      connBadge.classList.toggle('online', esp32Conectado);
+      connBadge.classList.toggle('offline', !esp32Conectado);
+      connText.textContent = esp32Conectado
+        ? 'Conectado · Telemetría ESP32 en vivo'
+        : 'Servidor en línea · ESP32 sin conexión';
+    }
+
+    const teleOfflineEl = document.getElementById('tele-esp32-offline');
+    const teleOnlineEl = document.getElementById('tele-esp32-online');
+    if (teleOfflineEl && teleOnlineEl) {
+      teleOfflineEl.style.display = esp32Conectado ? 'none' : 'flex';
+      teleOnlineEl.style.display = esp32Conectado ? 'block' : 'none';
     }
 
     const ultimaAct = document.getElementById('monitoreo-ultima-actualizacion');
     if (ultimaAct) {
-      ultimaAct.textContent = new Date().toLocaleString('es-EC', { hour12: false });
+      ultimaAct.textContent = esp32Conectado
+        ? new Date().toLocaleString('es-EC', { hour12: false })
+        : (data.ultimoContactoESP32
+            ? 'Último dato ESP32: ' + new Date(data.ultimoContactoESP32).toLocaleString('es-EC', { hour12: false })
+            : 'Sin conexión reciente del ESP32');
     }
 
-    if (data.espacios) {
+    if (esp32Conectado && data.espacios) {
       data.espacios.forEach(esp => {
         const d = typeof esp.distanciaHardware === 'number' && esp.distanciaHardware >= 0
           ? esp.distanciaHardware.toFixed(1) + ' cm'
-          : (esp.ocupada ? 'Ocupado' : 'Libre');
+          : 'Sin lectura';
         setText('tele-dist-e' + esp.id, d);
       });
     }
 
-    if (data.barreras) {
+    if (esp32Conectado && data.barreras) {
       setText('tele-barrera-entrada', data.barreras.entrada === 'abierta' ? 'Abierta (90°)' : 'Cerrada (0°)');
       setText('tele-barrera-salida', data.barreras.salida === 'abierta' ? 'Abierta (90°)' : 'Cerrada (0°)');
     }
 
     const histBox = document.getElementById('monitoreo-historial-mediciones');
     if (histBox && data.totales) {
-      histBox.textContent =
-        'Resumen en vivo: ' + data.totales.disponibles + ' libres / ' +
-        data.totales.ocupados + ' ocupados (' + data.totales.porcentajeOcupacion + '% aforo).';
+      histBox.textContent = esp32Conectado
+        ? 'Resumen en vivo: ' + data.totales.disponibles + ' libres / ' +
+          data.totales.ocupados + ' ocupados (' + data.totales.porcentajeOcupacion + '% aforo).'
+        : 'Esperando conexión del ESP32 para recibir lecturas en tiempo real...';
     }
 
     // ── Live-Flow: detectar entradas / salidas por cambio de estado ──
@@ -445,6 +460,12 @@ async function actualizarEstadoPublico() {
       connBadge.classList.remove('online');
       connBadge.classList.add('offline');
       connText.textContent = 'Desconectado · Sin respuesta del servidor';
+    }
+    const teleOfflineEl = document.getElementById('tele-esp32-offline');
+    const teleOnlineEl = document.getElementById('tele-esp32-online');
+    if (teleOfflineEl && teleOnlineEl) {
+      teleOfflineEl.style.display = 'flex';
+      teleOnlineEl.style.display = 'none';
     }
   }
 }
