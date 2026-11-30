@@ -38,6 +38,10 @@ const ADMIN_TOKEN = 'smart-parking-admin-token-piazza-machala';
 // Configuración de reservas y antirrebote de sensores
 const TIEMPO_MAX_RESERVA_MS = 10 * 60 * 1000; // 10 minutos
 const ANTIRREBOTE_LECTURAS = 3; // 3 envíos consecutivos iguales para cambiar sensorOcupada
+// Estado de salud de la ESP32 (en memoria; se reinicia si Render reinicia el servidor)
+const estadoESP32 = { rssi: null, uptimeSeg: null, heapKB: null, ultimoContacto: null };
+const clientesSSEAdmin = new Set();
+let ultimoAlertaWifiDebilMs = 0;
 const antirreboteSensores = {
   1: { valorPendiente: null, conteo: 0 },
   2: { valorPendiente: null, conteo: 0 },
@@ -270,7 +274,78 @@ function esTokenAdminValido(req) {
   if (authHeader.startsWith('Bearer ')) {
     return authHeader.slice(7).trim() === ADMIN_TOKEN;
   }
-  return authHeader.trim() === ADMIN_TOKEN;
+  if (authHeader.trim() === ADMIN_TOKEN) {
+    return true;
+  }
+  if (req.query && typeof req.query.token === 'string' && req.query.token.trim() === ADMIN_TOKEN) {
+    return true;
+  }
+  return false;
+}
+
+function obtenerResumenNotificaciones() {
+  const lista = Array.isArray(db.incidencias) ? db.incidencias : [];
+  const noLeidas = lista.filter(i => i && i.estado === 'PENDIENTE').length;
+  const pendientes = lista.filter(i => i && i.estado !== 'ATENDIDA').length;
+  const ordenadas = [
+    ...lista.filter(i => i && i.estado === 'PENDIENTE'),
+    ...lista.filter(i => i && i.estado === 'LEIDA'),
+    ...lista.filter(i => i && i.estado === 'ATENDIDA')
+  ].slice(0, 50);
+  return { noLeidas, pendientes, incidencias: ordenadas };
+}
+
+function emitirNotificacionSSE(evento, payload) {
+  const dataStr = `event: ${evento}\ndata: ${JSON.stringify(payload)}\n\n`;
+  clientesSSEAdmin.forEach(res => {
+    try {
+      res.write(dataStr);
+    } catch (e) {
+      clientesSSEAdmin.delete(res);
+    }
+  });
+}
+
+function registrarNotificacion({ tipo, titulo, mensaje, placa, plaza, ahora = Date.now() }) {
+  const tipoLimpio = String(tipo || 'SOLICITUD_ASISTENCIA').trim().slice(0, 200) || 'SOLICITUD_ASISTENCIA';
+  const mensajeLimpio = String(mensaje || 'Conductor solicita asistencia').trim().slice(0, 200) || 'Conductor solicita asistencia';
+  const placaLimpia = normalizarPlaca(placa) || 'N/A';
+  const plazaLimpia = plaza ? String(plaza).trim().toUpperCase().slice(0, 12) : '';
+  const tituloLimpio = titulo ? String(titulo).trim().slice(0, 100) : '';
+
+  const duplicada = (db.incidencias || []).find(inc => {
+    if (!inc || inc.estado === 'ATENDIDA') return false;
+    if (inc.tipo !== tipoLimpio || inc.placa !== placaLimpia || (inc.plaza || '') !== plazaLimpia) return false;
+    const ts = typeof inc.timestamp === 'number'
+      ? inc.timestamp
+      : (typeof inc.id === 'number' ? inc.id : parseInt(String(inc.id).split('-')[0], 10) || 0);
+    return (ahora - ts) < 10000;
+  });
+
+  if (duplicada) {
+    return { duplicada: true, incidencia: duplicada };
+  }
+
+  const incidencia = {
+    id: `${ahora}-${Math.random().toString(36).slice(2, 7)}`,
+    timestamp: ahora,
+    fechaHora: obtenerFechaHoraEcuador(),
+    tipo: tipoLimpio,
+    titulo: tituloLimpio,
+    mensaje: mensajeLimpio,
+    placa: placaLimpia,
+    plaza: plazaLimpia,
+    estado: 'PENDIENTE'
+  };
+
+  db.incidencias.unshift(incidencia);
+  if (db.incidencias.length > 200) {
+    db.incidencias = db.incidencias.slice(0, 200);
+  }
+  guardarDatos();
+  emitirNotificacionSSE('nueva', { incidencia, ...obtenerResumenNotificaciones() });
+
+  return { duplicada: false, incidencia };
 }
 
 // ======================================================
@@ -746,27 +821,25 @@ function iniciarServidor() {
       });
     });
 
-    // 8. POST /api/kiosco/asistencia (Opción 8: Reporte de Incidencias / Llamada a Cabina)
+    // 8. POST /api/kiosco/asistencia (Opción 8 y Reporte Público de Incidencias / Llamada a Cabina)
     app.post('/api/kiosco/asistencia', (req, res) => {
-      const { tipo, mensaje, placa } = req.body || {};
-      const incidencia = {
-        id: Date.now(),
-        fechaHora: obtenerFechaHoraEcuador(),
-        tipo: tipo || 'SOLICITUD_ASISTENCIA',
+      const { tipo, titulo, mensaje, placa, plaza } = req.body || {};
+      const resultado = registrarNotificacion({
+        tipo,
+        titulo,
         mensaje: mensaje || 'Conductor solicita asistencia en pantalla de autoservicio',
-        placa: normalizarPlaca(placa) || 'N/A',
-        estado: 'PENDIENTE'
-      };
+        placa,
+        plaza
+      });
 
-      db.incidencias.unshift(incidencia);
-      guardarDatos();
-
-      console.log(`[Asistencia] Nueva incidencia registrada: ${incidencia.mensaje}`);
+      if (!resultado.duplicada) {
+        console.log(`[Asistencia] Nueva notificación registrada: ${resultado.incidencia.tipo} - ${resultado.incidencia.mensaje}`);
+      }
 
       res.json({
         success: true,
         mensaje: 'Tu solicitud de asistencia ha sido enviada al operador en cabina. Un asistente se acercará en breve.',
-        incidencia
+        incidencia: resultado.incidencia
       });
     });
 
@@ -979,6 +1052,27 @@ function iniciarServidor() {
 
         expirarReservasVencidas(ahora);
 
+        // Salud de la ESP32: cada POST cuenta como contacto
+        estadoESP32.ultimoContacto = ahora;
+        const salud = (req.body && typeof req.body.salud === 'object') ? req.body.salud : null;
+        if (salud) {
+          if (Number.isFinite(salud.rssi) && salud.rssi >= -120 && salud.rssi <= 0) {
+            estadoESP32.rssi = Math.round(salud.rssi);
+            if (estadoESP32.rssi < -80 && ahora - ultimoAlertaWifiDebilMs > 5 * 60 * 1000) {
+              ultimoAlertaWifiDebilMs = ahora;
+              registrarNotificacion({
+                tipo: 'ESP32_WIFI_DEBIL',
+                titulo: 'Señal WiFi débil en ESP32',
+                mensaje: `Intensidad WiFi baja detectada (${estadoESP32.rssi} dBm)`,
+                plaza: 'ESP32',
+                ahora
+              });
+            }
+          }
+          if (Number.isFinite(salud.uptime) && salud.uptime >= 0) estadoESP32.uptimeSeg = Math.round(salud.uptime);
+          if (Number.isFinite(salud.heap) && salud.heap >= 0) estadoESP32.heapKB = Math.round(salud.heap);
+        }
+
         if (Array.isArray(listaLecturas)) {
           listaLecturas.slice(0, 4).forEach(lec => {
             if (!lec || typeof lec !== 'object') return;
@@ -1026,7 +1120,9 @@ function iniciarServidor() {
                     }
                   } else if (sensorActual === true && esp.sensorOcupada === false) {
                     // El vehículo dejó la plaza tras haber sido visto por el sensor
-                    if (esp.visto) {
+                    // Si el vehículo está registrado, la plaza sigue ocupada hasta registrar su salida
+                    const vehiculoRegistrado = Boolean(esp.vehiculo && esp.vehiculo.movimientoId !== 'HW-AUTO');
+                    if (esp.visto && !vehiculoRegistrado) {
                       esp.reservada = false;
                       esp.visto = false;
                       esp.reservadaTimestamp = null;
@@ -1079,10 +1175,156 @@ function iniciarServidor() {
 
         // Respuesta en el formato exacto que lee la ESP32 con indexOf:
         // {"entrada":"<orden>","salida":"<orden>"}
-        res.json({ entrada: cmdEntrada, salida: cmdSalida });
+        const resumenActual = obtenerResumenKiosco();
+        const libres = resumenActual.totales.disponibles;
+        res.json({
+          entrada: cmdEntrada,
+          salida: cmdSalida,
+          libres,
+          ocupadas: resumenActual.totales.total - libres
+        });
       } catch (err) {
         res.status(500).json({ error: err.message });
       }
+    });
+
+    // POST /api/hardware/alerta (Alertas automáticas opcionales desde ESP32)
+    app.post('/api/hardware/alerta', (req, res) => {
+      const { tipo, titulo, mensaje, plaza } = req.body || {};
+      const resultado = registrarNotificacion({
+        tipo: tipo || 'ESP32_ALERTA',
+        titulo: titulo || 'Alerta automática ESP32',
+        mensaje: mensaje || 'Anomalía reportada por el controlador ESP32',
+        plaza: plaza || 'ESP32'
+      });
+      res.json({ success: true, incidencia: resultado.incidencia });
+    });
+
+    // GET /api/admin/notificaciones/stream (SSE en tiempo real para el panel Admin)
+    app.get('/api/admin/notificaciones/stream', (req, res) => {
+      if (!esTokenAdminValido(req)) {
+        return res.status(401).json({ error: 'Acceso exclusivo para el administrador.' });
+      }
+      res.setHeader('Content-Type', 'text/event-stream');
+      res.setHeader('Cache-Control', 'no-cache, no-transform');
+      res.setHeader('Connection', 'keep-alive');
+      res.setHeader('X-Accel-Buffering', 'no');
+      if (typeof res.flushHeaders === 'function') res.flushHeaders();
+
+      res.write(`event: init\ndata: ${JSON.stringify(obtenerResumenNotificaciones())}\n\n`);
+      clientesSSEAdmin.add(res);
+
+      const keepAlive = setInterval(() => {
+        try {
+          res.write(': ping\n\n');
+        } catch (e) {
+          clearInterval(keepAlive);
+          clientesSSEAdmin.delete(res);
+        }
+      }, 25000);
+
+      req.on('close', () => {
+        clearInterval(keepAlive);
+        clientesSSEAdmin.delete(res);
+      });
+    });
+
+    // GET /api/admin/asistencias (Lista de solicitudes de asistencia, solo administrador)
+    app.get('/api/admin/asistencias', (req, res) => {
+      if (!esTokenAdminValido(req)) {
+        return res.status(401).json({ error: 'Acceso exclusivo para el administrador.' });
+      }
+      res.json(obtenerResumenNotificaciones());
+    });
+
+    // POST /api/admin/asistencias/leer-todas (Marcar todas las no leídas como leídas)
+    app.post('/api/admin/asistencias/leer-todas', (req, res) => {
+      if (!esTokenAdminValido(req)) {
+        return res.status(401).json({ error: 'Acceso exclusivo para el administrador.' });
+      }
+      const ahoraStr = obtenerFechaHoraEcuador();
+      let modificadas = 0;
+      (db.incidencias || []).forEach(inc => {
+        if (inc && inc.estado === 'PENDIENTE') {
+          inc.estado = 'LEIDA';
+          inc.fechaLectura = ahoraStr;
+          modificadas++;
+        }
+      });
+      if (modificadas > 0) {
+        guardarDatos();
+        emitirNotificacionSSE('sync', obtenerResumenNotificaciones());
+      }
+      res.json({ success: true, modificadas, ...obtenerResumenNotificaciones() });
+    });
+
+    // POST /api/admin/asistencias/:id/leer (Marcar una notificación como leída)
+    app.post('/api/admin/asistencias/:id/leer', (req, res) => {
+      if (!esTokenAdminValido(req)) {
+        return res.status(401).json({ error: 'Acceso exclusivo para el administrador.' });
+      }
+      const idBuscado = String(req.params.id);
+      const incidencia = (db.incidencias || []).find(i => i && String(i.id) === idBuscado);
+      if (!incidencia) {
+        return res.status(404).json({ error: 'Notificación no encontrada.' });
+      }
+      if (incidencia.estado === 'PENDIENTE') {
+        incidencia.estado = 'LEIDA';
+        incidencia.fechaLectura = obtenerFechaHoraEcuador();
+        guardarDatos();
+        emitirNotificacionSSE('sync', obtenerResumenNotificaciones());
+      }
+      res.json({ success: true, incidencia });
+    });
+
+    // POST /api/admin/asistencias/:id/atender (Marcar solicitud de asistencia como atendida)
+    app.post('/api/admin/asistencias/:id/atender', (req, res) => {
+      if (!esTokenAdminValido(req)) {
+        return res.status(401).json({ error: 'Acceso exclusivo para el administrador.' });
+      }
+      const idBuscado = String(req.params.id);
+      const incidencia = (db.incidencias || []).find(i => i && String(i.id) === idBuscado);
+      if (!incidencia) {
+        return res.status(404).json({ error: 'Solicitud de asistencia no encontrada.' });
+      }
+      incidencia.estado = 'ATENDIDA';
+      incidencia.fechaAtencion = obtenerFechaHoraEcuador();
+      guardarDatos();
+      emitirNotificacionSSE('sync', obtenerResumenNotificaciones());
+      res.json({ success: true, incidencia });
+    });
+
+    // DELETE /api/admin/asistencias/:id (Eliminar notificación)
+    app.delete('/api/admin/asistencias/:id', (req, res) => {
+      if (!esTokenAdminValido(req)) {
+        return res.status(401).json({ error: 'Acceso exclusivo para el administrador.' });
+      }
+      const idBuscado = String(req.params.id);
+      const idx = (db.incidencias || []).findIndex(i => i && String(i.id) === idBuscado);
+      if (idx === -1) {
+        return res.status(404).json({ error: 'Notificación no encontrada.' });
+      }
+      db.incidencias.splice(idx, 1);
+      guardarDatos();
+      emitirNotificacionSSE('sync', obtenerResumenNotificaciones());
+      res.json({ success: true });
+    });
+
+    // GET /api/admin/esp32 (Estado de salud de la ESP32, solo administrador)
+    app.get('/api/admin/esp32', (req, res) => {
+      if (!esTokenAdminValido(req)) {
+        return res.status(401).json({ error: 'Acceso exclusivo para el administrador.' });
+      }
+      const segundosSinContacto = estadoESP32.ultimoContacto
+        ? Math.round((Date.now() - estadoESP32.ultimoContacto) / 1000)
+        : null;
+      res.json({
+        conectada: segundosSinContacto !== null && segundosSinContacto <= 10,
+        segundosSinContacto,
+        rssi: estadoESP32.rssi,
+        uptimeSeg: estadoESP32.uptimeSeg,
+        heapKB: estadoESP32.heapKB
+      });
     });
 
     // Compatibilidad para frontend público

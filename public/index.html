@@ -1675,6 +1675,54 @@ for (int plaza = 0; plaza &lt; CANTIDAD_PLAZAS; plaza++) {
 
       </section>
 
+      <!-- ================= SECCIÓN: ASISTENCIA Y REPORTE DE PROBLEMAS ================= -->
+      <section id="asistencia-publica" class="public-section glass-panel public-asistencia-section">
+        <div class="section-header-line">
+          <span class="section-tag">Soporte en Vivo</span>
+          <h2>¿Necesitas ayuda o detectaste un problema?</h2>
+          <p>Solicita un asistente o envía un reporte directo al panel del operador.</p>
+        </div>
+
+        <div class="pub-asistencia-grid">
+          <div class="pub-asistencia-rapida glass-panel">
+            <h3>Atención inmediata en cabina</h3>
+            <p>Si estás en el ingreso o salida y requieres ayuda presencial, pulsa el botón:</p>
+            <button type="button" id="btn-pub-solicitar-asistente" class="btn-kiosco-accion btn-accion-rojo">
+              🛎️ Solicitar asistente
+            </button>
+          </div>
+
+          <form id="form-pub-reporte" class="pub-reporte-form glass-panel">
+            <h3>Reportar un problema específico</h3>
+            <div class="pub-reporte-row">
+              <label for="pub-reporte-tipo">Tipo de problema</label>
+              <select id="pub-reporte-tipo" class="select-kiosco" required>
+                <option value="BARRERA_NO_ABRE">🚧 Barrera no abre</option>
+                <option value="BARRERA_NO_CIERRA">🚧 Barrera no cierra</option>
+                <option value="PLAZA_MAL_DETECTADA">🅿️ Plaza mal detectada</option>
+                <option value="LCD_SIN_INFO">📟 LCD sin información</option>
+                <option value="CONTADOR_NO_COINCIDE">🔢 Contador no coincide</option>
+                <option value="OTRO">📝 Otro (texto libre)</option>
+              </select>
+            </div>
+            <div class="pub-reporte-row">
+              <label for="pub-reporte-plaza-placa">Plaza o placa (opcional)</label>
+              <input type="text" id="pub-reporte-plaza-placa" class="input-kiosco-md" maxlength="12"
+                placeholder="Ej: A1, B2 o PBA-1234">
+            </div>
+            <div class="pub-reporte-row">
+              <label for="pub-reporte-descripcion">Descripción</label>
+              <textarea id="pub-reporte-descripcion" class="pub-reporte-textarea" rows="2" maxlength="200"
+                placeholder="Describe brevemente lo ocurrido (obligatorio si eliges Otro)"></textarea>
+            </div>
+            <button type="submit" id="btn-pub-enviar-reporte" class="btn-kiosco-confirmar">
+              Enviar reporte al administrador
+            </button>
+            <div id="pub-reporte-confirmacion" class="mensaje-exito-kiosco oculto" role="status" aria-live="polite"></div>
+          </form>
+        </div>
+      </section>
+
     </main>
 
     <!-- Pie de Página Modo Público con espacio reservado para código QR -->
@@ -2431,6 +2479,32 @@ for (int plaza = 0; plaza &lt; CANTIDAD_PLAZAS; plaza++) {
       </div>
 
       <div class="admin-nav-right">
+        <div class="admin-notif-wrapper">
+          <button type="button" id="admin-notif-mute-btn" class="admin-icon-btn" title="Silenciar / activar sonido" aria-label="Silenciar sonido">
+            🔔
+          </button>
+          <button type="button" id="admin-notif-bell-btn" class="admin-bell-btn" title="Centro de notificaciones" aria-label="Abrir notificaciones" aria-expanded="false">
+            <span class="admin-bell-icon">📲</span>
+            <span id="admin-notif-badge" class="admin-notif-badge oculto">0</span>
+          </button>
+
+          <div id="admin-notif-drawer" class="admin-notif-drawer oculto" role="dialog" aria-label="Centro de notificaciones">
+            <div class="admin-notif-drawer-header">
+              <div>
+                <strong>Notificaciones</strong>
+                <span id="admin-notif-drawer-sub" class="admin-notif-drawer-sub">0 sin leer</span>
+              </div>
+              <div class="admin-notif-drawer-actions">
+                <button type="button" id="btn-admin-leer-todas" class="admin-notif-action-link">Marcar todas como leídas</button>
+                <button type="button" id="btn-admin-cerrar-drawer" class="admin-toast-close" aria-label="Cerrar panel">&times;</button>
+              </div>
+            </div>
+            <div id="admin-notif-drawer-list" class="admin-notif-drawer-list">
+              <div class="asistencia-empty">Sin notificaciones</div>
+            </div>
+          </div>
+        </div>
+
         <button id="btn-cerrar-sesion-admin" class="btn-peligro-sm">
           🚪 Cerrar Sesión
         </button>
@@ -2453,11 +2527,59 @@ for (int plaza = 0; plaza &lt; CANTIDAD_PLAZAS; plaza++) {
           <span class="stat-number" id="stat-pico-aforo">0</span>
           <span class="stat-tag">Pico Máximo de Ocupación</span>
         </div>
-        <div class="stat-box glass-panel">
+        <div class="stat-box glass-panel" id="stat-box-incidencias">
           <span class="stat-number" id="stat-incidencias-pendientes">0</span>
           <span class="stat-tag">Alertas / Asistencias</span>
         </div>
       </section>
+
+      <!-- Estado de la ESP32 -->
+      <section class="admin-block glass-panel">
+        <div class="admin-block-header flex-between">
+          <h3>Estado de la ESP32</h3>
+          <span id="esp32-estado-pill" class="espacio-estado-pill badge-red">DESCONECTADA</span>
+        </div>
+        <div class="admin-stats-grid">
+          <div class="stat-box glass-panel">
+            <span class="stat-number" id="esp32-wifi">—</span>
+            <span class="stat-tag" id="esp32-wifi-tag">Señal WiFi</span>
+          </div>
+          <div class="stat-box glass-panel">
+            <span class="stat-number" id="esp32-uptime">—</span>
+            <span class="stat-tag">Tiempo encendida</span>
+          </div>
+          <div class="stat-box glass-panel">
+            <span class="stat-number" id="esp32-heap">—</span>
+            <span class="stat-tag">Memoria libre</span>
+          </div>
+          <div class="stat-box glass-panel">
+            <span class="stat-number" id="esp32-contacto">—</span>
+            <span class="stat-tag">Último contacto</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- Solicitudes de asistencia -->
+      <section class="admin-block glass-panel" id="seccion-asistencias-admin">
+        <div class="admin-block-header flex-between">
+          <div>
+            <h3>Solicitudes de asistencia</h3>
+            <span class="admin-hint">Reportes de cabina e inconvenientes en tiempo real</span>
+          </div>
+          <span id="asistencias-estado-pill" class="espacio-estado-pill badge-green">0 PENDIENTES</span>
+        </div>
+        <div id="lista-asistencias-pendientes" class="asistencias-grid">
+          <div class="asistencia-empty">Sin solicitudes pendientes</div>
+        </div>
+        <details id="asistencias-historial-details" class="asistencias-historial">
+          <summary>Historial reciente de atendidas (<span id="asistencias-atendidas-count">0</span>)</summary>
+          <div id="lista-asistencias-atendidas" class="asistencias-atendidas-list">
+            <div class="asistencia-empty">Sin solicitudes atendidas recientes</div>
+          </div>
+        </details>
+      </section>
+
+      <div id="admin-toast-container" class="admin-toast-container" aria-live="polite"></div>
 
       <!-- Gestión de los 4 Espacios -->
       <section class="admin-block glass-panel">

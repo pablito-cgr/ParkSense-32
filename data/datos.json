@@ -3,28 +3,26 @@
     {
       "id": 1,
       "codigo": "A1",
-      "ocupada": true,
-      "estado": "ocupado",
-      "vehiculo": {
-        "placa": "ABC-1334",
-        "horaIngreso": "28/11/2026, 18:12:16",
-        "timestamp": 1795907536833,
-        "movimientoId": "MOV-0133"
-      },
-      "distanciaHardware": 68.4
+      "ocupada": false,
+      "estado": "disponible",
+      "vehiculo": null,
+      "distanciaHardware": 68.4,
+      "reservada": false,
+      "sensorOcupada": false,
+      "visto": false,
+      "reservadaTimestamp": null
     },
     {
       "id": 2,
       "codigo": "A2",
-      "ocupada": true,
-      "estado": "ocupado",
-      "vehiculo": {
-        "placa": "AFC-1234",
-        "horaIngreso": "28/11/2026, 18:13:46",
-        "timestamp": 1795907626140,
-        "movimientoId": "MOV-0134"
-      },
-      "distanciaHardware": 71
+      "ocupada": false,
+      "estado": "disponible",
+      "vehiculo": null,
+      "distanciaHardware": 71,
+      "reservada": false,
+      "sensorOcupada": false,
+      "visto": false,
+      "reservadaTimestamp": null
     },
     {
       "id": 3,
@@ -32,7 +30,11 @@
       "ocupada": false,
       "estado": "disponible",
       "vehiculo": null,
-      "distanciaHardware": 66.2
+      "distanciaHardware": 66.2,
+      "reservada": false,
+      "sensorOcupada": false,
+      "visto": false,
+      "reservadaTimestamp": null
     },
     {
       "id": 4,
@@ -40,7 +42,11 @@
       "ocupada": false,
       "estado": "disponible",
       "vehiculo": null,
-      "distanciaHardware": 155.1
+      "distanciaHardware": 155.1,
+      "reservada": false,
+      "sensorOcupada": false,
+      "visto": false,
+      "reservadaTimestamp": null
     }
   ],
   "movimientos": [
@@ -796,12 +802,244 @@
   },
   "incidencias": [
     {
+      "id": "1796024344491-v3ypc",
+      "timestamp": 1796024344491,
+      "fechaHora": "30/11/2026, 02:39:04",
+      "tipo": "BARRERA_BLOQUEADA",
+      "titulo": "",
+      "mensaje": "La barrera no se elevó",
+      "placa": "N/A",
+      "plaza": "",
+      "estado": "LEIDA",
+      "fechaLectura": "30/11/2026, 02:39:11"
+    },
+    {
+      "id": "1796024340611-11tm1",
+      "timestamp": 1796024340611,
+      "fechaHora": "30/11/2026, 02:39:00",
+      "tipo": "LLAMADA_OPERADOR",
+      "titulo": "",
+      "mensaje": "Conductor solicita asistencia inmediata del operador en cabina",
+      "placa": "N/A",
+      "plaza": "",
+      "estado": "LEIDA",
+      "fechaLectura": "30/11/2026, 02:39:11"
+    },
+    {
+      "id": 1796023779306,
+      "fechaHora": "30/11/2026, 02:29:39",
+      "tipo": "LLAMADA_OPERADOR",
+      "mensaje": "Conductor solicita asistencia inmediata del operador en cabina",
+      "placa": "N/A",
+      "estado": "LEIDA",
+      "fechaLectura": "30/11/2026, 02:39:11"
+    },
+    {
+      "id": 1796023767049,
+      "fechaHora": "30/11/2026, 02:29:27",
+      "tipo": "LLAMADA_OPERADOR",
+      "mensaje": "Conductor solicita asistencia inmediata del operador en cabina",
+      "placa": "N/A",
+      "estado": "LEIDA",
+      "fechaLectura": "30/11/2026, 02:39:11"
+    },
+    {
+      "id": 1796023766848,
+      "fechaHora": "30/11/2026, 02:29:26",
+      "tipo": "LLAMADA_OPERADOR",
+      "mensaje": "Conductor solicita asistencia inmediata del operador en cabina",
+      "placa": "N/A",
+      "estado": "LEIDA",
+      "fechaLectura": "30/11/2026, 02:39:11"
+    },
+    {
+      "id": 1796023766595,
+      "fechaHora": "30/11/2026, 02:29:26",
+      "tipo": "LLAMADA_OPERADOR",
+      "mensaje": "Conductor solicita asistencia inmediata del operador en cabina",
+      "placa": "N/A",
+      "estado": "LEIDA",
+      "fechaLectura": "30/11/2026, 02:39:11"
+    },
+    {
+      "id": 1796023764363,
+      "fechaHora": "30/11/2026, 02:29:24",
+      "tipo": "LLAMADA_OPERADOR",
+      "mensaje": "Conductor solicita asistencia inmediata del operador en cabina",
+      "placa": "DSFS23",
+      "estado": "LEIDA",
+      "fechaLectura": "30/11/2026, 02:39:11"
+    },
+    {
+      "id": 1796023724729,
+      "fechaHora": "30/11/2026, 02:28:44",
+      "tipo": "BARRERA_BLOQUEADA",
+      "mensaje": "La barrera no se elevó (Placa: DSFS23)",
+      "placa": "DSFS23",
+      "estado": "LEIDA",
+      "fechaLectura": "30/11/2026, 02:39:11"
+    },
+    {
+      "id": 1796023719099,
+      "fechaHora": "30/11/2026, 02:28:39",
+      "tipo": "BARRERA_BLOQUEADA",
+      "mensaje": "La barrera no se elevó (Placa: FSDASD)",
+      "placa": "FSDASD",
+      "estado": "LEIDA",
+      "fechaLectura": "30/11/2026, 02:39:11"
+    },
+    {
+      "id": 1796023688833,
+      "fechaHora": "30/11/2026, 02:28:08",
+      "tipo": "LLAMADA_OPERADOR",
+      "mensaje": "Conductor solicita asistencia inmediata del operador en cabina",
+      "placa": "N/A",
+      "estado": "LEIDA",
+      "fechaLectura": "30/11/2026, 02:39:11"
+    },
+    {
+      "id": 1796023463521,
+      "fechaHora": "30/11/2026, 02:24:23",
+      "tipo": "BARRERA_BLOQUEADA",
+      "mensaje": "Reporte enviado desde kiosco - Tipo: BARRERA_BLOQUEADA",
+      "placa": "N/A",
+      "estado": "LEIDA",
+      "fechaLectura": "30/11/2026, 02:39:11"
+    },
+    {
+      "id": 1796023457475,
+      "fechaHora": "30/11/2026, 02:24:17",
+      "tipo": "ESPACIO_OBSTACULIZADO",
+      "mensaje": "Reporte enviado desde kiosco - Tipo: ESPACIO_OBSTACULIZADO",
+      "placa": "N/A",
+      "estado": "LEIDA",
+      "fechaLectura": "30/11/2026, 02:39:11"
+    },
+    {
+      "id": 1796023456419,
+      "fechaHora": "30/11/2026, 02:24:16",
+      "tipo": "LLAMADA_OPERADOR",
+      "mensaje": "Conductor solicita asistencia inmediata",
+      "placa": "N/A",
+      "estado": "LEIDA",
+      "fechaLectura": "30/11/2026, 02:39:11"
+    },
+    {
+      "id": 1796023424739,
+      "fechaHora": "30/11/2026, 02:23:44",
+      "tipo": "BARRERA_BLOQUEADA",
+      "mensaje": "Reporte enviado desde kiosco - Tipo: BARRERA_BLOQUEADA",
+      "placa": "N/A",
+      "estado": "LEIDA",
+      "fechaLectura": "30/11/2026, 02:39:11"
+    },
+    {
+      "id": 1796023421236,
+      "fechaHora": "30/11/2026, 02:23:41",
+      "tipo": "BARRERA_BLOQUEADA",
+      "mensaje": "Reporte enviado desde kiosco - Tipo: BARRERA_BLOQUEADA",
+      "placa": "N/A",
+      "estado": "LEIDA",
+      "fechaLectura": "30/11/2026, 02:39:11"
+    },
+    {
+      "id": 1796023411985,
+      "fechaHora": "30/11/2026, 02:23:31",
+      "tipo": "LLAMADA_OPERADOR",
+      "mensaje": "Conductor solicita asistencia inmediata",
+      "placa": "N/A",
+      "estado": "LEIDA",
+      "fechaLectura": "30/11/2026, 02:39:11"
+    },
+    {
+      "id": 1796023387352,
+      "fechaHora": "30/11/2026, 02:23:07",
+      "tipo": "LLAMADA_OPERADOR",
+      "mensaje": "Conductor solicita asistencia inmediata",
+      "placa": "N/A",
+      "estado": "LEIDA",
+      "fechaLectura": "30/11/2026, 02:39:11"
+    },
+    {
+      "id": 1796023359211,
+      "fechaHora": "30/11/2026, 02:22:39",
+      "tipo": "LLAMADA_OPERADOR",
+      "mensaje": "Conductor solicita asistencia inmediata",
+      "placa": "N/A",
+      "estado": "LEIDA",
+      "fechaLectura": "30/11/2026, 02:39:11"
+    },
+    {
+      "id": 1796022758531,
+      "fechaHora": "30/11/2026, 02:12:38",
+      "tipo": "LLAMADA_OPERADOR",
+      "mensaje": "Conductor solicita asistencia inmediata",
+      "placa": "N/A",
+      "estado": "LEIDA",
+      "fechaLectura": "30/11/2026, 02:39:11"
+    },
+    {
+      "id": 1796022755926,
+      "fechaHora": "30/11/2026, 02:12:35",
+      "tipo": "LLAMADA_OPERADOR",
+      "mensaje": "Conductor solicita asistencia inmediata",
+      "placa": "N/A",
+      "estado": "LEIDA",
+      "fechaLectura": "30/11/2026, 02:39:11"
+    },
+    {
+      "id": 1796022754242,
+      "fechaHora": "30/11/2026, 02:12:34",
+      "tipo": "LLAMADA_OPERADOR",
+      "mensaje": "Conductor solicita asistencia inmediata",
+      "placa": "N/A",
+      "estado": "LEIDA",
+      "fechaLectura": "30/11/2026, 02:39:11"
+    },
+    {
+      "id": 1796022753349,
+      "fechaHora": "30/11/2026, 02:12:33",
+      "tipo": "LLAMADA_OPERADOR",
+      "mensaje": "Conductor solicita asistencia inmediata",
+      "placa": "N/A",
+      "estado": "LEIDA",
+      "fechaLectura": "30/11/2026, 02:39:11"
+    },
+    {
+      "id": 1796022751615,
+      "fechaHora": "30/11/2026, 02:12:31",
+      "tipo": "BARRERA_BLOQUEADA",
+      "mensaje": "Reporte enviado desde kiosco - Tipo: BARRERA_BLOQUEADA",
+      "placa": "N/A",
+      "estado": "LEIDA",
+      "fechaLectura": "30/11/2026, 02:39:11"
+    },
+    {
+      "id": 1796022726531,
+      "fechaHora": "30/11/2026, 02:12:06",
+      "tipo": "PLACA_NO_RECONOCIDA",
+      "mensaje": "Reporte enviado desde kiosco - Tipo: PLACA_NO_RECONOCIDA",
+      "placa": "N/A",
+      "estado": "LEIDA",
+      "fechaLectura": "30/11/2026, 02:39:11"
+    },
+    {
+      "id": 1796022301257,
+      "fechaHora": "30/11/2026, 02:05:01",
+      "tipo": "LLAMADA_OPERADOR",
+      "mensaje": "Conductor solicita asistencia inmediata",
+      "placa": "N/A",
+      "estado": "LEIDA",
+      "fechaLectura": "30/11/2026, 02:39:11"
+    },
+    {
       "id": 1795633376312,
       "fechaHora": "25/11/2026, 14:02:56",
       "tipo": "LLAMADA_OPERADOR",
       "mensaje": "Conductor solicita asistencia inmediata",
       "placa": "N/A",
-      "estado": "PENDIENTE"
+      "estado": "LEIDA",
+      "fechaLectura": "30/11/2026, 02:39:11"
     },
     {
       "id": 1795629887755,
@@ -809,7 +1047,8 @@
       "tipo": "BARRERA_BLOQUEADA",
       "mensaje": "Reporte enviado desde kiosco - Tipo: BARRERA_BLOQUEADA",
       "placa": "N/A",
-      "estado": "PENDIENTE"
+      "estado": "LEIDA",
+      "fechaLectura": "30/11/2026, 02:39:11"
     },
     {
       "id": 1795624063591,
@@ -817,7 +1056,8 @@
       "tipo": "LLAMADA_OPERADOR",
       "mensaje": "Conductor solicita asistencia inmediata",
       "placa": "N/A",
-      "estado": "PENDIENTE"
+      "estado": "LEIDA",
+      "fechaLectura": "30/11/2026, 02:39:11"
     },
     {
       "id": 1795571627572,
@@ -825,8 +1065,9 @@
       "tipo": "BARRERA_BLOQUEADA",
       "mensaje": "Reporte enviado desde kiosco - Tipo: BARRERA_BLOQUEADA",
       "placa": "N/A",
-      "estado": "PENDIENTE"
+      "estado": "LEIDA",
+      "fechaLectura": "30/11/2026, 02:39:11"
     }
   ],
-  "ultimaActualizacion": "2026-11-28T23:18:56.850Z"
+  "ultimaActualizacion": "2026-11-30T07:39:11.259Z"
 }

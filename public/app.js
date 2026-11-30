@@ -19,9 +19,17 @@ gsap.ticker.add((time) => {
 gsap.ticker.lagSmoothing(0);
 
 // ---- Module-level state ----
+let modoActual = 'publico';
 let pollingInterval = null;
 let clockInterval = null;
 let adminTimeoutTimer = null;
+let adminPollCiclo = 0;
+let asistenciasInicializadas = false;
+const idsAsistenciasVistos = new Set();
+let audioCtxAsistencia = null;
+const tituloBasePagina = document.title;
+let sseAdmin = null;
+let notificacionesSilenciadas = localStorage.getItem('sp_admin_notif_muted') === '1';
 const ADMIN_TIMEOUT_MS = 15 * 60 * 1000; // 15 minutes
 
 // ---- Live-Flow state (public activity card) ----
@@ -132,6 +140,7 @@ let k2EspacioSeleccionado = null;
 // ============================================================
 
 function cambiarModo(modo) {
+  modoActual = modo;
   const secciones = document.querySelectorAll('.modo-seccion');
   secciones.forEach(s => s.classList.add('oculto'));
 
@@ -146,14 +155,39 @@ function cambiarModo(modo) {
   }
 
   if (modo === 'admin') {
+    adminPollCiclo = 0;
     cargarDatosAdmin();
+    conectarSSEAdmin();
+    actualizarBotonMute();
     resetearTimeoutAdmin();
+  } else {
+    desconectarSSEAdmin();
+    const drawer = document.getElementById('admin-notif-drawer');
+    if (drawer) drawer.classList.add('oculto');
   }
+}
+
+function reiniciarVistaAsistenciaKiosco() {
+  const msgEl = document.getElementById('k8-mensaje-confirmacion');
+  if (msgEl) {
+    msgEl.classList.add('oculto');
+    msgEl.textContent = '';
+  }
+  const placaInput = document.getElementById('k8-placa-asistencia');
+  if (placaInput) placaInput.value = '';
+  const tipoSelect = document.getElementById('k8-tipo-incidencia');
+  if (tipoSelect) tipoSelect.selectedIndex = 0;
+
+  const btnOp = document.getElementById('btn-k8-llamar-operador');
+  if (btnOp) btnOp.disabled = false;
+  const btnRep = document.getElementById('btn-k8-enviar-reporte');
+  if (btnRep) btnRep.disabled = false;
 }
 
 function mostrarMenuKiosco() {
   const subvistas = document.querySelectorAll('.kiosco-subvista');
   subvistas.forEach(sv => sv.classList.add('oculto'));
+  reiniciarVistaAsistenciaKiosco();
   const menu = document.getElementById('kiosco-menu-principal');
   if (menu) menu.classList.remove('oculto');
 }
@@ -182,6 +216,15 @@ function cerrarSesionAdmin() {
   sessionStorage.removeItem('sp_admin_token');
   sessionStorage.removeItem('sp_admin_user');
   clearTimeout(adminTimeoutTimer);
+  desconectarSSEAdmin();
+  adminPollCiclo = 0;
+  asistenciasInicializadas = false;
+  idsAsistenciasVistos.clear();
+  document.title = tituloBasePagina;
+  const toastCont = document.getElementById('admin-toast-container');
+  if (toastCont) toastCont.innerHTML = '';
+  const drawer = document.getElementById('admin-notif-drawer');
+  if (drawer) drawer.classList.add('oculto');
   cambiarModo('publico');
 }
 
@@ -253,6 +296,7 @@ async function verificarPin(e) {
 async function actualizarEstadoPublico() {
   try {
     const res = await fetch('/api/kiosco/resumen');
+    if (res.status === 429 || !res.ok) return null;
     const data = await res.json();
 
     // Hero mini-slots
@@ -453,6 +497,7 @@ async function actualizarEstadoPublico() {
       _lfProcessSnapshot(data.espacios);
     }
 
+    return data;
   } catch (err) {
     const connBadge = document.getElementById('monitoreo-conn-badge');
     const connText = document.getElementById('monitoreo-conn-text');
@@ -1016,11 +1061,20 @@ async function localizarVehiculo() {
 // ============================================================
 
 async function llamarOperador() {
+  const btn = document.getElementById('btn-k8-llamar-operador');
+  const placaInput = document.getElementById('k8-placa-asistencia');
+  const placa = placaInput ? normalizarPlaca(placaInput.value) : '';
+  if (btn) btn.disabled = true;
+
   try {
     const res = await fetch('/api/kiosco/asistencia', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ tipo: 'LLAMADA_OPERADOR', mensaje: 'Conductor solicita asistencia inmediata' })
+      body: JSON.stringify({
+        tipo: 'LLAMADA_OPERADOR',
+        mensaje: 'Conductor solicita asistencia inmediata del operador en cabina',
+        placa
+      })
     });
     const data = await res.json();
     const msgEl = document.getElementById('k8-mensaje-confirmacion');
@@ -1034,17 +1088,23 @@ async function llamarOperador() {
       msgEl.classList.remove('oculto');
       msgEl.textContent = 'Error de conexión. Intente solicitar asistencia nuevamente.';
     }
+  } finally {
+    if (btn) btn.disabled = false;
   }
 }
 
 async function enviarReporte() {
-  // Gather selected tipo and placa from form elements in option 8
-  const tipoSelect = document.querySelector('#kiosco-vista-opcion8 select, #kiosco-vista-opcion8 [name="tipo"]');
-  const placaInput = document.querySelector('#kiosco-vista-opcion8 input[type="text"], #k8-input-placa');
+  const btn = document.getElementById('btn-k8-enviar-reporte');
+  const tipoSelect = document.getElementById('k8-tipo-incidencia');
+  const placaInput = document.getElementById('k8-placa-asistencia');
 
   const tipo = tipoSelect ? tipoSelect.value : 'REPORTE_PROBLEMA';
+  const descripcionTipo = (tipoSelect && tipoSelect.selectedOptions && tipoSelect.selectedOptions[0])
+    ? tipoSelect.selectedOptions[0].textContent.trim()
+    : tipo;
   const placa = placaInput ? normalizarPlaca(placaInput.value) : '';
-  const mensaje = 'Reporte enviado desde kiosco - Tipo: ' + tipo + (placa ? ' - Placa: ' + placa : '');
+  const mensaje = descripcionTipo + (placa ? ' (Placa: ' + placa + ')' : '');
+  if (btn) btn.disabled = true;
 
   try {
     const res = await fetch('/api/kiosco/asistencia', {
@@ -1064,6 +1124,8 @@ async function enviarReporte() {
       msgEl.classList.remove('oculto');
       msgEl.textContent = 'Error al enviar el reporte. Intente nuevamente.';
     }
+  } finally {
+    if (btn) btn.disabled = false;
   }
 }
 
@@ -1071,44 +1133,28 @@ async function enviarReporte() {
 // 14. ADMIN MODE
 // ============================================================
 
-async function cargarDatosAdmin() {
+async function cargarDashboardAdmin(resumenData, refrescarExtras) {
   if (!esAdmin()) return;
 
   try {
-    const res = await fetch('/api/admin/movimientos', {
-      headers: authHeaders()
-    });
-
-    if (res.status === 401 || res.status === 403) {
-      cerrarSesionAdmin();
-      return;
+    let data = resumenData;
+    if (!data) {
+      const resResumen = await fetch('/api/kiosco/resumen');
+      if (resResumen.status === 429 || !resResumen.ok) return;
+      data = await resResumen.json();
     }
-
-    const data = await res.json();
-
-    // Stats
-    if (data.resumen) {
-      setText('stat-total-entradas', data.resumen.entradas || 0);
-      setText('stat-total-salidas', data.resumen.salidas || 0);
-      setText('stat-pico-aforo', data.resumen.picoAforo || data.resumen.pico || 0);
-      setText('stat-incidencias-pendientes', data.resumen.incidenciasPendientes || (data.incidencias ? data.incidencias.length : 0));
-    }
-
-    // Fetch current spaces for admin cards
-    const resResumen = await fetch('/api/kiosco/resumen');
-    const resumenData = await resResumen.json();
 
     // Actualizar estado visual de barreras en Admin
-    if (resumenData.barreras) {
-      actualizarEstadoVisualBarreraAdmin('entrada', resumenData.barreras.entrada);
-      actualizarEstadoVisualBarreraAdmin('salida', resumenData.barreras.salida);
+    if (data.barreras) {
+      actualizarEstadoVisualBarreraAdmin('entrada', data.barreras.entrada);
+      actualizarEstadoVisualBarreraAdmin('salida', data.barreras.salida);
     }
 
     // Render space cards
     const container = document.getElementById('admin-espacios-cards');
-    if (container && resumenData.espacios) {
+    if (container && data.espacios) {
       container.innerHTML = '';
-      resumenData.espacios.forEach(esp => {
+      data.espacios.forEach(esp => {
         const card = document.createElement('div');
         card.className = 'admin-espacio-card';
         card.style.cssText = 'border:1px solid rgba(255,255,255,0.12);border-radius:14px;padding:1.25rem;background:#111827;color:#f8fafc;';
@@ -1163,6 +1209,10 @@ async function cargarDatosAdmin() {
               headers: authHeaders(),
               body: JSON.stringify({ espacioId, motivo })
             });
+            if (r.status === 401 || r.status === 403) {
+              cerrarSesionAdmin();
+              return;
+            }
             const d = await r.json();
             if (d.success) {
               alert('Espacio liberado correctamente.');
@@ -1187,6 +1237,10 @@ async function cargarDatosAdmin() {
               headers: authHeaders(),
               body: JSON.stringify({ espacioId, estado })
             });
+            if (r.status === 401 || r.status === 403) {
+              cerrarSesionAdmin();
+              return;
+            }
             const d = await r.json();
             if (d.success) {
               cargarDatosAdmin();
@@ -1199,6 +1253,407 @@ async function cargarDatosAdmin() {
         });
       });
     }
+
+    if (refrescarExtras) {
+      await Promise.allSettled([
+        cargarSaludESP32(),
+        cargarAsistenciasAdmin()
+      ]);
+    }
+  } catch (err) {
+    // Handle silently
+  }
+}
+
+function obtenerMetaNotificacion(tipo) {
+  const mapa = {
+    LLAMADA_OPERADOR: { icono: '🛎️', color: '#ef4444', fondo: 'rgba(239,68,68,0.18)', titulo: 'Solicitud de asistente' },
+    SOLICITUD_ASISTENCIA: { icono: '🛎️', color: '#ef4444', fondo: 'rgba(239,68,68,0.18)', titulo: 'Solicitud de asistente' },
+    BARRERA_NO_ABRE: { icono: '🚧', color: '#f97316', fondo: 'rgba(249,115,22,0.18)', titulo: 'Barrera no abre' },
+    BARRERA_BLOQUEADA: { icono: '🚧', color: '#f97316', fondo: 'rgba(249,115,22,0.18)', titulo: 'Barrera bloqueada' },
+    BARRERA_NO_CIERRA: { icono: '🚧', color: '#f59e0b', fondo: 'rgba(245,158,11,0.18)', titulo: 'Barrera no cierra' },
+    PLAZA_MAL_DETECTADA: { icono: '🅿️', color: '#3b82f6', fondo: 'rgba(59,130,246,0.18)', titulo: 'Plaza mal detectada' },
+    ESPACIO_OBSTACULIZADO: { icono: '🅿️', color: '#3b82f6', fondo: 'rgba(59,130,246,0.18)', titulo: 'Espacio obstaculizado' },
+    LCD_SIN_INFO: { icono: '📟', color: '#a855f7', fondo: 'rgba(168,85,247,0.18)', titulo: 'LCD sin información' },
+    CONTADOR_NO_COINCIDE: { icono: '🔢', color: '#eab308', fondo: 'rgba(234,179,8,0.18)', titulo: 'Contador no coincide' },
+    PLACA_NO_RECONOCIDA: { icono: '🚗', color: '#06b6d4', fondo: 'rgba(6,182,212,0.18)', titulo: 'Problema con placa' },
+    ESP32_WIFI_DEBIL: { icono: '📡', color: '#06b6d4', fondo: 'rgba(6,182,212,0.18)', titulo: 'WiFi débil en ESP32' },
+    ESP32_SENSOR_SIN_RESPUESTA: { icono: '📡', color: '#06b6d4', fondo: 'rgba(6,182,212,0.18)', titulo: 'Sensor ESP32 sin respuesta' },
+    ESP32_ALERTA: { icono: '📡', color: '#06b6d4', fondo: 'rgba(6,182,212,0.18)', titulo: 'Alerta ESP32' },
+    OTRO: { icono: '📝', color: '#64748b', fondo: 'rgba(100,116,139,0.2)', titulo: 'Otro reporte' }
+  };
+  return mapa[tipo] || { icono: '📝', color: '#64748b', fondo: 'rgba(100,116,139,0.2)', titulo: tipo || 'Notificación' };
+}
+
+function formatearTiempoRelativo(inc) {
+  const ts = typeof inc.timestamp === 'number'
+    ? inc.timestamp
+    : (typeof inc.id === 'number' ? inc.id : parseInt(String(inc.id || '').split('-')[0], 10) || 0);
+  if (!ts) return inc.fechaHora || '';
+  const diffMin = Math.floor((Date.now() - ts) / 60000);
+  if (diffMin < 1) return 'ahora';
+  if (diffMin < 60) return 'hace ' + diffMin + ' min';
+  const diffH = Math.floor(diffMin / 60);
+  if (diffH < 24) return 'hace ' + diffH + ' h';
+  return inc.fechaHora || 'hace ' + Math.floor(diffH / 24) + ' d';
+}
+
+function actualizarBotonMute() {
+  const btn = document.getElementById('admin-notif-mute-btn');
+  if (!btn) return;
+  btn.textContent = notificacionesSilenciadas ? '🔕' : '🔔';
+  btn.classList.toggle('silenciado', notificacionesSilenciadas);
+  btn.title = notificacionesSilenciadas ? 'Sonido silenciado (clic para activar)' : 'Sonido activo (clic para silenciar)';
+}
+
+function reproducirPitidoAsistencia() {
+  if (notificacionesSilenciadas) return;
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    if (!audioCtxAsistencia) {
+      audioCtxAsistencia = new AudioCtx();
+    }
+    if (audioCtxAsistencia.state === 'suspended') {
+      audioCtxAsistencia.resume().catch(() => {});
+    }
+    const osc = audioCtxAsistencia.createOscillator();
+    const gain = audioCtxAsistencia.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(880, audioCtxAsistencia.currentTime);
+    gain.gain.setValueAtTime(0.12, audioCtxAsistencia.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, audioCtxAsistencia.currentTime + 0.18);
+    osc.connect(gain);
+    gain.connect(audioCtxAsistencia.destination);
+    osc.start();
+    osc.stop(audioCtxAsistencia.currentTime + 0.18);
+  } catch (e) {
+    // Ignorar si el navegador bloquea autoplay o Web Audio
+  }
+}
+
+function actualizarIndicadorAlertasAdmin(pendientes, noLeidas) {
+  const num = Number(pendientes) || 0;
+  const unread = typeof noLeidas === 'number' ? noLeidas : num;
+  setText('stat-incidencias-pendientes', num);
+
+  const box = document.getElementById('stat-box-incidencias');
+  if (box) {
+    box.classList.toggle('alerta-activa', num > 0);
+  }
+
+  const pill = document.getElementById('asistencias-estado-pill');
+  if (pill) {
+    pill.textContent = num + (num === 1 ? ' PENDIENTE' : ' PENDIENTES');
+    pill.classList.remove('badge-green', 'badge-verde', 'badge-red', 'badge-rojo');
+    pill.classList.add(num > 0 ? 'badge-red' : 'badge-green');
+  }
+
+  const badge = document.getElementById('admin-notif-badge');
+  if (badge) {
+    badge.textContent = unread > 99 ? '99+' : String(unread);
+    badge.classList.toggle('oculto', unread <= 0);
+  }
+  setText('admin-notif-drawer-sub', unread + (unread === 1 ? ' sin leer' : ' sin leer'));
+
+  if (modoActual === 'admin' && esAdmin()) {
+    document.title = unread > 0 ? `(${unread}) Notificación · ${tituloBasePagina}` : tituloBasePagina;
+  }
+}
+
+function mostrarNotificacionAsistenciaAdmin(inc) {
+  const container = document.getElementById('admin-toast-container');
+  if (!container || !inc) return;
+  const meta = obtenerMetaNotificacion(inc.tipo);
+  const detalleLugar = [inc.plaza ? 'Plaza ' + inc.plaza : '', (inc.placa && inc.placa !== 'N/A') ? 'Placa ' + inc.placa : ''].filter(Boolean).join(' · ');
+
+  const toast = document.createElement('div');
+  toast.className = 'admin-toast';
+  toast.style.borderLeftColor = meta.color;
+  toast.innerHTML =
+    '<div class="admin-toast-header" style="color:' + meta.color + ';">' +
+      '<span>' + meta.icono + ' ' + escapeHtml(inc.titulo || meta.titulo) + '</span>' +
+      '<button type="button" class="admin-toast-close" aria-label="Cerrar notificación">&times;</button>' +
+    '</div>' +
+    '<div class="admin-toast-body">' +
+      (detalleLugar ? '<strong>' + escapeHtml(detalleLugar) + '</strong><br>' : '') +
+      '<span>' + escapeHtml(inc.mensaje || '') + '</span>' +
+    '</div>';
+
+  const cerrar = () => {
+    if (toast.parentNode) toast.parentNode.removeChild(toast);
+  };
+
+  let startX = 0;
+  let startY = 0;
+  toast.addEventListener('touchstart', (e) => {
+    if (!e.touches || !e.touches[0]) return;
+    startX = e.touches[0].clientX;
+    startY = e.touches[0].clientY;
+  }, { passive: true });
+
+  toast.addEventListener('touchend', (e) => {
+    if (!e.changedTouches || !e.changedTouches[0]) return;
+    const dx = e.changedTouches[0].clientX - startX;
+    const dy = e.changedTouches[0].clientY - startY;
+    if (dy < -28 || Math.abs(dx) > 55) {
+      cerrar();
+    }
+  }, { passive: true });
+
+  toast.addEventListener('click', (e) => {
+    if (e.target && e.target.classList.contains('admin-toast-close')) {
+      cerrar();
+      return;
+    }
+    const drawer = document.getElementById('admin-notif-drawer');
+    const bell = document.getElementById('admin-notif-bell-btn');
+    if (drawer) drawer.classList.remove('oculto');
+    if (bell) bell.setAttribute('aria-expanded', 'true');
+    cerrar();
+  });
+
+  container.prepend(toast);
+  setTimeout(cerrar, 6500);
+}
+
+async function ejecutarAccionNotificacion(id, accion) {
+  if (!esAdmin() || !id) return;
+  try {
+    resetearTimeoutAdmin();
+    let url = '/api/admin/asistencias/' + encodeURIComponent(id);
+    let method = 'POST';
+    if (accion === 'leer') url += '/leer';
+    else if (accion === 'atender') url += '/atender';
+    else if (accion === 'eliminar') method = 'DELETE';
+    else if (accion === 'leer-todas') url = '/api/admin/asistencias/leer-todas';
+
+    const r = await fetch(url, { method, headers: authHeaders() });
+    if (r.status === 401 || r.status === 403) {
+      cerrarSesionAdmin();
+      return;
+    }
+    if (r.status === 429 || !r.ok) return;
+    cargarAsistenciasAdmin();
+  } catch (err) {
+    // Ignorar error puntual
+  }
+}
+
+function renderizarDrawerNotificaciones(lista) {
+  const drawerList = document.getElementById('admin-notif-drawer-list');
+  if (!drawerList) return;
+  if (!lista || lista.length === 0) {
+    drawerList.innerHTML = '<div class="asistencia-empty">Sin notificaciones</div>';
+    return;
+  }
+
+  drawerList.innerHTML = '';
+  lista.slice(0, 30).forEach(inc => {
+    const meta = obtenerMetaNotificacion(inc.tipo);
+    const esNueva = inc.estado === 'PENDIENTE';
+    const esAtendida = inc.estado === 'ATENDIDA';
+    const item = document.createElement('div');
+    item.className = 'notif-item' + (esNueva ? ' no-leida' : '') + (esAtendida ? ' atendida' : '');
+
+    const estadoLabel = esAtendida ? 'Atendida' : (esNueva ? 'Nueva' : 'Leída');
+    const tags = [
+      '<span class="notif-tag">' + estadoLabel + '</span>',
+      inc.plaza ? '<span class="notif-tag">Plaza ' + escapeHtml(inc.plaza) + '</span>' : '',
+      (inc.placa && inc.placa !== 'N/A') ? '<span class="notif-tag">Placa ' + escapeHtml(inc.placa) + '</span>' : ''
+    ].filter(Boolean).join('');
+
+    item.innerHTML =
+      '<div class="notif-icono" style="background:' + meta.fondo + ';color:' + meta.color + ';">' + meta.icono + '</div>' +
+      '<div class="notif-contenido">' +
+        '<div class="notif-top">' +
+          '<span class="notif-titulo">' + escapeHtml(inc.titulo || meta.titulo) + '</span>' +
+          '<span class="notif-tiempo">' + escapeHtml(formatearTiempoRelativo(inc)) + '</span>' +
+        '</div>' +
+        '<p class="notif-desc">' + escapeHtml(inc.mensaje || '') + '</p>' +
+        '<div class="notif-meta-row">' + tags + '</div>' +
+        '<div class="notif-acciones">' +
+          (esNueva ? '<button type="button" class="notif-btn" data-notif-accion="leer" data-notif-id="' + escapeHtml(String(inc.id)) + '">Marcar leída</button>' : '') +
+          (!esAtendida ? '<button type="button" class="notif-btn atender" data-notif-accion="atender" data-notif-id="' + escapeHtml(String(inc.id)) + '">Atendida</button>' : '') +
+          '<button type="button" class="notif-btn eliminar" data-notif-accion="eliminar" data-notif-id="' + escapeHtml(String(inc.id)) + '">Eliminar</button>' +
+        '</div>' +
+      '</div>';
+
+    drawerList.appendChild(item);
+  });
+
+  drawerList.querySelectorAll('.notif-btn[data-notif-accion]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      ejecutarAccionNotificacion(btn.dataset.notifId, btn.dataset.notifAccion);
+    });
+  });
+}
+
+function aplicarDatosNotificacionesAdmin(data, desdeSSE) {
+  if (!data) return;
+  const lista = Array.isArray(data.incidencias) ? data.incidencias : [];
+  const pendientes = lista.filter(i => i && i.estado !== 'ATENDIDA');
+  const atendidas = lista.filter(i => i && i.estado === 'ATENDIDA');
+  const totalPendientes = typeof data.pendientes === 'number' ? data.pendientes : pendientes.length;
+  const totalNoLeidas = typeof data.noLeidas === 'number'
+    ? data.noLeidas
+    : lista.filter(i => i && i.estado === 'PENDIENTE').length;
+
+  actualizarIndicadorAlertasAdmin(totalPendientes, totalNoLeidas);
+  renderizarDrawerNotificaciones(lista);
+
+  // Detectar nuevas notificaciones no vistas aún
+  const nuevas = [];
+  lista.filter(i => i && i.estado === 'PENDIENTE').forEach(inc => {
+    const idStr = String(inc.id);
+    if (!idsAsistenciasVistos.has(idStr)) {
+      if (asistenciasInicializadas || desdeSSE) {
+        nuevas.push(inc);
+      }
+      idsAsistenciasVistos.add(idStr);
+    }
+  });
+  if (!asistenciasInicializadas) {
+    asistenciasInicializadas = true;
+  }
+  if (nuevas.length > 0) {
+    reproducirPitidoAsistencia();
+    nuevas.slice(0, 3).forEach(inc => mostrarNotificacionAsistenciaAdmin(inc));
+  }
+
+  const contPendientes = document.getElementById('lista-asistencias-pendientes');
+  if (contPendientes) {
+    if (pendientes.length === 0) {
+      contPendientes.innerHTML = '<div class="asistencia-empty">Sin solicitudes pendientes</div>';
+    } else {
+      contPendientes.innerHTML = '';
+      pendientes.forEach(inc => {
+        const meta = obtenerMetaNotificacion(inc.tipo);
+        const item = document.createElement('article');
+        item.className = 'asistencia-card';
+        item.style.borderLeftColor = meta.color;
+        item.innerHTML =
+          '<div class="asistencia-card-top">' +
+            '<span class="espacio-estado-pill" style="background:' + meta.fondo + ';color:' + meta.color + ';border:1px solid ' + meta.color + ';">' + meta.icono + ' ' + escapeHtml(inc.titulo || meta.titulo) + '</span>' +
+            '<span class="asistencia-hora">' + escapeHtml(formatearTiempoRelativo(inc)) + ' · ' + escapeHtml(inc.fechaHora || '') + '</span>' +
+          '</div>' +
+          '<div class="asistencia-placa">' +
+            (inc.plaza ? 'Plaza: ' + escapeHtml(inc.plaza) + ' · ' : '') +
+            'Placa: ' + escapeHtml(inc.placa || 'N/A') +
+          '</div>' +
+          '<p class="asistencia-mensaje">' + escapeHtml(inc.mensaje || '') + '</p>' +
+          '<div class="asistencia-card-actions" style="gap:8px;">' +
+            (inc.estado === 'PENDIENTE' ? '<button type="button" class="notif-btn" data-card-accion="leer" data-asistencia-id="' + escapeHtml(String(inc.id)) + '">Marcar leída</button>' : '') +
+            '<button type="button" class="btn-atender-asistencia" data-card-accion="atender" data-asistencia-id="' + escapeHtml(String(inc.id)) + '">Marcar atendida</button>' +
+          '</div>';
+        contPendientes.appendChild(item);
+      });
+
+      contPendientes.querySelectorAll('[data-card-accion]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          ejecutarAccionNotificacion(btn.dataset.asistenciaId, btn.dataset.cardAccion);
+        });
+      });
+    }
+  }
+
+  setText('asistencias-atendidas-count', atendidas.length);
+  const contAtendidas = document.getElementById('lista-asistencias-atendidas');
+  if (contAtendidas) {
+    if (atendidas.length === 0) {
+      contAtendidas.innerHTML = '<div class="asistencia-empty">Sin solicitudes atendidas recientes</div>';
+    } else {
+      contAtendidas.innerHTML = '';
+      atendidas.slice(0, 10).forEach(inc => {
+        const meta = obtenerMetaNotificacion(inc.tipo);
+        const item = document.createElement('div');
+        item.className = 'asistencia-atendida-item';
+        item.innerHTML =
+          '<div class="asistencia-atendida-top">' +
+            '<span>' + meta.icono + ' <strong>' + escapeHtml(inc.titulo || meta.titulo) + '</strong> · Placa: ' + escapeHtml(inc.placa || 'N/A') + '</span>' +
+            '<span class="asistencia-atendida-fecha">Atendida: ' + escapeHtml(inc.fechaAtencion || inc.fechaHora || '') + '</span>' +
+          '</div>' +
+          '<div class="asistencia-mensaje">' + escapeHtml(inc.mensaje || '') + '</div>';
+        contAtendidas.appendChild(item);
+      });
+    }
+  }
+}
+
+function conectarSSEAdmin() {
+  if (!esAdmin() || typeof EventSource === 'undefined') return;
+  if (sseAdmin && sseAdmin.readyState !== EventSource.CLOSED) return;
+
+  const url = '/api/admin/notificaciones/stream?token=' + encodeURIComponent(obtenerToken());
+  sseAdmin = new EventSource(url);
+
+  sseAdmin.addEventListener('init', (e) => {
+    try {
+      aplicarDatosNotificacionesAdmin(JSON.parse(e.data), false);
+    } catch (err) {}
+  });
+
+  sseAdmin.addEventListener('nueva', (e) => {
+    try {
+      aplicarDatosNotificacionesAdmin(JSON.parse(e.data), true);
+    } catch (err) {}
+  });
+
+  sseAdmin.addEventListener('sync', (e) => {
+    try {
+      aplicarDatosNotificacionesAdmin(JSON.parse(e.data), false);
+    } catch (err) {}
+  });
+}
+
+function desconectarSSEAdmin() {
+  if (sseAdmin) {
+    sseAdmin.close();
+    sseAdmin = null;
+  }
+}
+
+async function cargarAsistenciasAdmin() {
+  if (!esAdmin()) return;
+  try {
+    const res = await fetch('/api/admin/asistencias', { headers: authHeaders() });
+    if (res.status === 401 || res.status === 403) {
+      cerrarSesionAdmin();
+      return;
+    }
+    if (res.status === 429 || !res.ok) return;
+
+    const data = await res.json();
+    aplicarDatosNotificacionesAdmin(data, false);
+  } catch (e) {
+    // Omitir error de red sin cerrar sesión
+  }
+}
+
+async function cargarDatosAdmin() {
+  if (!esAdmin()) return;
+
+  try {
+    const res = await fetch('/api/admin/movimientos', {
+      headers: authHeaders()
+    });
+
+    if (res.status === 401 || res.status === 403) {
+      cerrarSesionAdmin();
+      return;
+    }
+
+    const data = await res.json();
+
+    // Stats
+    if (data.resumen) {
+      setText('stat-total-entradas', data.resumen.entradas || 0);
+      setText('stat-total-salidas', data.resumen.salidas || 0);
+      setText('stat-pico-aforo', data.resumen.picoAforo || data.resumen.pico || 0);
+    }
+
+    // Reutiliza el resumen ya devuelto por /api/admin/movimientos para actualizar plazas, barreras, ESP32 y asistencias
+    await cargarDashboardAdmin(data.resumen, true);
 
     // Render movements table
     const tbody = document.getElementById('cuerpo-tabla-movimientos');
@@ -1235,6 +1690,10 @@ async function aplicarFiltrosAdmin() {
 
   try {
     const res = await fetch(url, { headers: authHeaders() });
+    if (res.status === 401 || res.status === 403) {
+      cerrarSesionAdmin();
+      return;
+    }
     const data = await res.json();
 
     const tbody = document.getElementById('cuerpo-tabla-movimientos');
@@ -1268,6 +1727,67 @@ function descargarCSV() {
 // 15. BARRIER CONTROL (Admin)
 // ============================================================
 
+function formatearTiempoEncendida(seg) {
+  seg = Math.max(0, Math.floor(seg));
+  const d = Math.floor(seg / 86400);
+  const h = Math.floor((seg % 86400) / 3600);
+  const m = Math.floor((seg % 3600) / 60);
+  const s = seg % 60;
+  if (d > 0) return d + 'd ' + h + 'h';
+  if (h > 0) return h + 'h ' + m + 'm';
+  if (m > 0) return m + 'm ' + s + 's';
+  return s + 's';
+}
+
+function describirSenalWifi(rssi) {
+  if (rssi >= -55) return 'Excelente';
+  if (rssi >= -67) return 'Buena';
+  if (rssi >= -75) return 'Regular';
+  return 'Débil';
+}
+
+async function cargarSaludESP32() {
+  if (!esAdmin()) return;
+  try {
+    const res = await fetch('/api/admin/esp32', { headers: authHeaders() });
+    if (res.status === 401 || res.status === 403) {
+      cerrarSesionAdmin();
+      return;
+    }
+    if (res.status === 429 || !res.ok) return;
+    const d = await res.json();
+
+    const pill = document.getElementById('esp32-estado-pill');
+    if (pill) {
+      pill.textContent = d.conectada ? 'CONECTADA' : 'DESCONECTADA';
+      pill.classList.remove('badge-green', 'badge-verde', 'badge-red', 'badge-rojo');
+      pill.classList.add(d.conectada ? 'badge-green' : 'badge-red');
+    }
+
+    if (d.conectada) {
+      setText('esp32-wifi', d.rssi !== null ? d.rssi + ' dBm' : '—');
+      setText('esp32-wifi-tag', d.rssi !== null ? 'Señal WiFi · ' + describirSenalWifi(d.rssi) : 'Señal WiFi');
+      setText('esp32-uptime', d.uptimeSeg !== null ? formatearTiempoEncendida(d.uptimeSeg) : '—');
+      setText('esp32-heap', d.heapKB !== null ? d.heapKB + ' KB' : '—');
+    } else {
+      setText('esp32-wifi', '—');
+      setText('esp32-wifi-tag', 'Señal WiFi');
+      setText('esp32-uptime', '—');
+      setText('esp32-heap', '—');
+    }
+
+    if (d.segundosSinContacto === null) {
+      setText('esp32-contacto', 'Sin datos');
+    } else if (d.segundosSinContacto < 60) {
+      setText('esp32-contacto', 'hace ' + d.segundosSinContacto + ' s');
+    } else {
+      setText('esp32-contacto', 'hace ' + Math.floor(d.segundosSinContacto / 60) + ' min');
+    }
+  } catch (e) {
+    // Sin respuesta del servidor: se conserva lo último mostrado
+  }
+}
+
 function actualizarEstadoVisualBarreraAdmin(barrera, estado) {
   const badge = document.getElementById('admin-estado-barrera-' + barrera);
   if (!badge) return;
@@ -1287,6 +1807,10 @@ async function controlarBarrera(barrera, accion) {
       headers: authHeaders(),
       body: JSON.stringify({ barrera, accion })
     });
+    if (res.status === 401 || res.status === 403) {
+      cerrarSesionAdmin();
+      return;
+    }
     const data = await res.json();
     if (data.success && data.barreras) {
       actualizarEstadoVisualBarreraAdmin(barrera, data.barreras[barrera]);
@@ -1714,6 +2238,138 @@ document.addEventListener('DOMContentLoaded', () => {
   const btnEnviarReporte = document.getElementById('btn-k8-enviar-reporte');
   if (btnEnviarReporte) btnEnviarReporte.addEventListener('click', enviarReporte);
 
+  // ---- Public support & problem report ----
+  const btnPubAsist = document.getElementById('btn-pub-solicitar-asistente');
+  if (btnPubAsist) {
+    btnPubAsist.addEventListener('click', async () => {
+      btnPubAsist.disabled = true;
+      const conf = document.getElementById('pub-reporte-confirmacion');
+      try {
+        const res = await fetch('/api/kiosco/asistencia', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            tipo: 'LLAMADA_OPERADOR',
+            titulo: 'Solicitud de asistente',
+            mensaje: 'Usuario solicita asistente desde la página pública'
+          })
+        });
+        const d = await res.json();
+        if (conf) {
+          conf.classList.remove('oculto');
+          conf.textContent = d.mensaje || 'Asistente solicitado. Un operador fue notificado.';
+        }
+      } catch (err) {
+        if (conf) {
+          conf.classList.remove('oculto');
+          conf.textContent = 'No se pudo enviar la solicitud. Intenta nuevamente.';
+        }
+      } finally {
+        btnPubAsist.disabled = false;
+      }
+    });
+  }
+
+  const formPubReporte = document.getElementById('form-pub-reporte');
+  if (formPubReporte) {
+    formPubReporte.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const tipoEl = document.getElementById('pub-reporte-tipo');
+      const plazaPlacaEl = document.getElementById('pub-reporte-plaza-placa');
+      const descEl = document.getElementById('pub-reporte-descripcion');
+      const btnSubmit = document.getElementById('btn-pub-enviar-reporte');
+      const conf = document.getElementById('pub-reporte-confirmacion');
+
+      const tipo = tipoEl ? tipoEl.value : 'OTRO';
+      const desc = descEl ? descEl.value.trim() : '';
+      if (tipo === 'OTRO' && !desc) {
+        if (conf) {
+          conf.classList.remove('oculto');
+          conf.textContent = 'Por favor describe el problema en el campo de descripción.';
+        }
+        return;
+      }
+
+      const valorLugar = plazaPlacaEl ? plazaPlacaEl.value.trim().toUpperCase() : '';
+      const esPlaza = /^[AB][12]$/.test(valorLugar);
+      const meta = obtenerMetaNotificacion(tipo);
+      const mensajeFinal = desc || meta.titulo;
+
+      if (btnSubmit) btnSubmit.disabled = true;
+      try {
+        const res = await fetch('/api/kiosco/asistencia', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            tipo,
+            titulo: meta.titulo,
+            mensaje: mensajeFinal,
+            plaza: esPlaza ? valorLugar : '',
+            placa: esPlaza ? '' : valorLugar
+          })
+        });
+        const d = await res.json();
+        if (conf) {
+          conf.classList.remove('oculto');
+          conf.textContent = d.mensaje || 'Reporte enviado al administrador.';
+        }
+        formPubReporte.reset();
+      } catch (err) {
+        if (conf) {
+          conf.classList.remove('oculto');
+          conf.textContent = 'Error de conexión al enviar el reporte.';
+        }
+      } finally {
+        if (btnSubmit) btnSubmit.disabled = false;
+      }
+    });
+  }
+
+  // ---- Admin notification center (bell, drawer, mute, mark-all) ----
+  const btnBell = document.getElementById('admin-notif-bell-btn');
+  const drawer = document.getElementById('admin-notif-drawer');
+  if (btnBell && drawer) {
+    btnBell.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const abierto = !drawer.classList.contains('oculto');
+      drawer.classList.toggle('oculto', abierto);
+      btnBell.setAttribute('aria-expanded', abierto ? 'false' : 'true');
+    });
+  }
+
+  const btnCerrarDrawer = document.getElementById('btn-admin-cerrar-drawer');
+  if (btnCerrarDrawer && drawer && btnBell) {
+    btnCerrarDrawer.addEventListener('click', () => {
+      drawer.classList.add('oculto');
+      btnBell.setAttribute('aria-expanded', 'false');
+    });
+  }
+
+  const btnMute = document.getElementById('admin-notif-mute-btn');
+  if (btnMute) {
+    actualizarBotonMute();
+    btnMute.addEventListener('click', () => {
+      notificacionesSilenciadas = !notificacionesSilenciadas;
+      localStorage.setItem('sp_admin_notif_muted', notificacionesSilenciadas ? '1' : '0');
+      actualizarBotonMute();
+    });
+  }
+
+  const btnLeerTodas = document.getElementById('btn-admin-leer-todas');
+  if (btnLeerTodas) {
+    btnLeerTodas.addEventListener('click', () => {
+      ejecutarAccionNotificacion('all', 'leer-todas');
+    });
+  }
+
+  document.addEventListener('click', (e) => {
+    if (!drawer || drawer.classList.contains('oculto')) return;
+    if (!drawer.contains(e.target) && btnBell && !btnBell.contains(e.target)) {
+      drawer.classList.add('oculto');
+      btnBell.setAttribute('aria-expanded', 'false');
+    }
+  });
+
   // ---- Admin panel ----
   const btnAplicarFiltros = document.getElementById('btn-aplicar-filtros');
   if (btnAplicarFiltros) btnAplicarFiltros.addEventListener('click', aplicarFiltrosAdmin);
@@ -1750,19 +2406,19 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // ---- Polling en tiempo real (cada 2 segundos para todos los modos) ----
   actualizarEstadoPublico();
-  pollingInterval = setInterval(() => {
-    actualizarEstadoPublico();
+  pollingInterval = setInterval(async () => {
+    const resumenData = await actualizarEstadoPublico();
     if (modoActual === 'kiosco') {
-      actualizarHeaderKiosco();
       const op1 = document.getElementById('kiosco-vista-opcion1');
       if (op1 && !op1.classList.contains('oculto')) {
-        cargarKioscoOpcion1();
+        cargarDisponibilidad();
       }
     } else if (modoActual === 'admin' && esAdmin()) {
       const activo = document.activeElement;
       const editando = activo && (activo.tagName === 'INPUT' || activo.tagName === 'SELECT');
       if (!editando) {
-        cargarDashboardAdmin();
+        adminPollCiclo = (adminPollCiclo + 1) % 2;
+        cargarDashboardAdmin(resumenData, adminPollCiclo === 0);
       }
     }
   }, 2000);
