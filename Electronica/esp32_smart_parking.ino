@@ -739,7 +739,7 @@ void setup() {
 }
 
 void loop() {
-  int cantidadOcupadas = 0;
+  int cantidadOcupadas = 0; 
 
   for (int plaza = 0; plaza < CANTIDAD_PLAZAS; plaza++) {
     gestionarBarreras();

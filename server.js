@@ -225,18 +225,19 @@ let db = cargarDatos();
 const VENTANA_ORDEN_POSTS = 4; // 4 × 500 ms = ~2 s de ventana
 let comandosPendientes = {
   entrada: null, // 'abrir_auto' | 'abrir' | 'cerrar' | null
-  salida:  null  // 'abrir_auto' | 'abrir' | 'cerrar' | null
+  salida: null  // 'abrir_auto' | 'abrir' | 'cerrar' | null
 };
 // Contadores de repeticiones restantes
 let repeticionesPendientes = {
   entrada: 0,
-  salida:  0
+  salida: 0
 };
 
 function ponerComando(barrera, orden) {
   comandosPendientes[barrera] = orden;
-  // Todos los comandos usan la ventana de repetición para garantizar entrega al ESP32.
-  repeticionesPendientes[barrera] = VENTANA_ORDEN_POSTS;
+  // 'abrir' y 'cerrar' manuales son comandos únicos (el admin lo ve en el panel);
+  // 'abrir_auto' necesita la ventana de repetición para sobrevivir el despertar de Render.
+  repeticionesPendientes[barrera] = (orden === 'abrir_auto') ? VENTANA_ORDEN_POSTS : 1;
   console.log(`[Comando] ${barrera} -> ${orden} (${repeticionesPendientes[barrera]} envíos restantes)`);
 }
 
@@ -1046,7 +1047,7 @@ function iniciarServidor() {
         // indexOf de la ESP32 las encuentre sin ambigüedad:
         //   {"entrada":"abrir_auto","salida":"ninguno"}
         const cmdEntrada = comandosPendientes.entrada || 'ninguno';
-        const cmdSalida  = comandosPendientes.salida  || 'ninguno';
+        const cmdSalida = comandosPendientes.salida || 'ninguno';
 
         // Descontar repetición y limpiar cuando se agoten
         ['entrada', 'salida'].forEach(b => {
