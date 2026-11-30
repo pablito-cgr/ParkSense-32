@@ -1882,15 +1882,25 @@ function aplicarFormatoPlacaConGuion(input, prevLength) {
   const sinGuion = val.replace(/-/g, '');
   const escribiendo = val.length >= prevLength;
 
-  // Auto-insertar '-' después de las primeras 3 letras al ir escribiendo (ej. ABC -> ABC-)
-  if (escribiendo && sinGuion.length >= 3 && !val.includes('-')) {
-    if (/^[A-Z]{3}/.test(sinGuion)) {
+  // Auto-insertar '-' después de las primeras 3 letras (al llegar a 3 letras escribiendo, o si ya hay caracteres después)
+  if (!val.includes('-') && /^[A-Z]{3}/.test(sinGuion)) {
+    if ((escribiendo && sinGuion.length >= 3) || sinGuion.length > 3) {
       val = sinGuion.slice(0, 3) + '-' + sinGuion.slice(3, 7);
     }
   }
 
   if (val.length > 8) val = val.slice(0, 8);
   input.value = val;
+}
+
+function vincularAutoFormatoPlaca(inputId) {
+  const input = document.getElementById(inputId);
+  if (!input) return;
+  let ultimaLongitud = input.value.length;
+  input.addEventListener('input', () => {
+    aplicarFormatoPlacaConGuion(input, ultimaLongitud);
+    ultimaLongitud = input.value.length;
+  });
 }
 
 function configurarTeclado(tecladoId, inputId) {
@@ -2631,15 +2641,9 @@ document.addEventListener('DOMContentLoaded', () => {
 // 21. NAVEGACIÓN MÓVIL Y PESTAÑAS INTERACTIVAS DE CÓDIGO
 // ============================================================
 document.addEventListener('DOMContentLoaded', () => {
-  // Autoformato de placa con guion (ABC-1234) en "¿Dónde estacioné?"
-  const k5InputPlaca = document.getElementById('k5-input-placa');
-  if (k5InputPlaca) {
-    let k5UltimaLongitud = k5InputPlaca.value.length;
-    k5InputPlaca.addEventListener('input', () => {
-      aplicarFormatoPlacaConGuion(k5InputPlaca, k5UltimaLongitud);
-      k5UltimaLongitud = k5InputPlaca.value.length;
-    });
-  }
+  // Autoformato de placa con guion (ABC-1234) en "¿Dónde estacioné?" y "Asistencia en Cabina"
+  vincularAutoFormatoPlaca('k5-input-placa');
+  vincularAutoFormatoPlaca('k8-placa-asistencia');
 
   // Menú móvil y desplegables/acordeones de la Navbar
   const btnMobile = document.getElementById('btn-nav-mobile');
